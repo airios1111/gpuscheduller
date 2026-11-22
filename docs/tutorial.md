@@ -17,6 +17,12 @@ Start the app with `python main.py`.
 | 7 | Multi-tenant borrowing and preemption | Algorithms §1 (fairness) |
 | 8 | Comparing policies at scale | — |
 | 9 | MIG partitioning | Recipe 7 |
+| 11–17 | **Live control: agent-driven allocation** | see [live-control.md](live-control.md) |
+
+> **Part 2, the live agent system (lessons 11–17).** These lessons cover the hierarchy, reading the
+> dashboard, operator controls, the feedback loop, the allocation algorithms, the simulation
+> environment and benchmarks. Their written form, with screenshots, is the
+> [step-by-step examples in live-control.md](live-control.md#step-by-step-examples).
 
 ---
 

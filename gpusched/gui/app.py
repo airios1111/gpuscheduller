@@ -6,6 +6,7 @@ from tkinter import messagebox, ttk
 
 from ..simulator import simulate
 from .compare_tab import CompareTab
+from .live_dashboard import LiveDashboard
 from .mig_tab import MigTab
 from .sidebar import Sidebar
 from .simulation_tab import SimulationTab
@@ -40,15 +41,26 @@ class App(tk.Tk):
         self.sim = SimulationTab(self.nb, self)
         self.compare = CompareTab(self.nb, self)
         self.mig = MigTab(self.nb, self)
+        self.live = LiveDashboard(self.nb)
         self.tabs = {"tutorial": self.tutorial, "workload": self.workload, "sim": self.sim,
-                     "compare": self.compare, "mig": self.mig}
+                     "compare": self.compare, "mig": self.mig, "live": self.live}
         for key, label in (("tutorial", "  Tutorial  "), ("workload", "  Workload  "), ("sim", "  Simulation  "),
-                           ("compare", "  Compare  "), ("mig", "  MIG planner  ")):
+                           ("compare", "  Compare  "), ("mig", "  MIG planner  "), ("live", "  ⚡ Live control  ")):
             self.nb.add(self.tabs[key], text=label)
 
+        self.nb.bind("<<NotebookTabChanged>>", self._tab_changed)
         self.bind("<F5>", lambda e: self.run_simulation())
         self.bind("<space>", lambda e: self._space(e))
         self.sidebar.load_preset()
+
+    def _tab_changed(self, _event=None) -> None:
+        # The scenario sidebar drives the replay simulator; the Live tab has its own controls.
+        if self.nb.select() == str(self.live):
+            self.sidebar.grid_remove()
+            self.nb.grid_configure(padx=6)
+        else:
+            self.sidebar.grid()
+            self.nb.grid_configure(padx=(0, 6))
 
     def _space(self, event) -> None:
         if self.nb.select() == str(self.sim) and not isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Text)):

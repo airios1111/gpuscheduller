@@ -5,9 +5,13 @@ The lessons follow the 'GPU Allocation Lab' recipes (Track A) and the
 """
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from tkinter import ttk
 
+from .live_lessons import LIVE_LESSONS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FRAG = "Recipe 2/3: fragmentation (spread vs bin-pack)"
 QUOTA = "Recipe 4: Kueue quota + all-or-nothing admission"
 GANG = "Gang scheduling vs partial-allocation deadlock"
@@ -57,6 +61,7 @@ LESSONS = [
 This tool simulates how a cluster scheduler hands out GPUs. No GPU, Docker or Kubernetes is needed: the cluster, the jobs and the scheduler are all simulated, so you can replay the lab recipes in seconds and try policies a real cluster would make expensive.
 ## How the window is organised
 - Left panel: pick a scenario, then set the cluster (nodes, GPUs per node, NVLink topology, racks) and the scheduler (placement, queue order, backfill, gang scheduling, team quotas). Press Run simulation.
+- ⚡ Live control tab (lessons 11-17): a continuously running, self-tuning agent system with a real-time dashboard and operator controls.
 - Workload tab: the job list. Each job has pods x GPUs per pod, a runtime and an arrival time. Edit, generate, load or save it as JSON.
 - Simulation tab: replay the run step by step. Each box is a node and each square a GPU, coloured by the job that holds it. The blue curve above is GPUs allocated, the orange curve is jobs waiting.
 - Compare tab: run the same workload under many configurations and rank them.
@@ -181,8 +186,9 @@ Placement is therefore a packing problem of its own.
         "actions": [("Open MIG planner (hard case)", _mig("Hard case: 4 x 4g + 4 x 3g")),
                     ("Mixed example", _mig("Mixed: 2 x 3g + 3 x 2g + 4 x 1g"))],
     },
+    *LIVE_LESSONS,
     {
-        "title": "10 · Next steps",
+        "title": "18 · Next steps",
         "text": """# Build your own experiments
 - Workload tab: add jobs by hand, or generate one with a seed, team names and estimate error. Save it as JSON to share or reuse.
 - Change the cluster: more GPUs per node, PCIe-only topology, smaller racks.
@@ -228,6 +234,25 @@ class TutorialTab(ttk.Frame):
         self.actions.grid(row=1, column=1, sticky="ew", pady=(8, 0))
         self.show(0)
 
+    def _insert_image(self, rel: str) -> None:
+        """Embed a screenshot, shrunk by an integer factor to fit the text width."""
+        path = os.path.join(ROOT, rel)
+        try:
+            img = tk.PhotoImage(file=path)
+        except tk.TclError:
+            return
+        self.text.update_idletasks()
+        avail = max(self.text.winfo_width(), 600) - 50
+        # Tk can only zoom/subsample by integers, so use the largest of a few ratios that fits.
+        for num, den in ((1, 1), (5, 6), (3, 4), (2, 3), (1, 2), (1, 3)):
+            if img.width() * num / den <= avail:
+                break
+        if (num, den) != (1, 1):
+            img = img.zoom(num).subsample(den) if num > 1 else img.subsample(den)
+        self._images.append(img)
+        self.text.image_create("end", image=img, padx=4, pady=6)
+        self.text.insert("end", "\n", "p")
+
     def show(self, i: int) -> None:
         self.index = i
         self.list.selection_clear(0, "end")
@@ -236,8 +261,11 @@ class TutorialTab(ttk.Frame):
         t = self.text
         t.configure(state="normal")
         t.delete("1.0", "end")
+        self._images = []
         for line in lesson["text"].strip().splitlines():
-            if line.startswith("## "):
+            if line.startswith("!img "):
+                self._insert_image(line[5:].strip())
+            elif line.startswith("## "):
                 t.insert("end", line[3:] + "\n", "h2")
             elif line.startswith("# "):
                 t.insert("end", line[2:] + "\n", "h1")

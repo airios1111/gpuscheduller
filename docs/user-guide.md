@@ -126,6 +126,23 @@ python main.py --cli [--preset NAME] [--jobs FILE.json]
 Options you leave out keep the preset's values. `--events` prints the full event log. The exit code
 is 1 if any job ended stuck.
 
+Live agent system:
+
+```
+python main.py --live [--scenario NAME]           # dashboard in its own window
+python main.py --list-scenarios
+python main.py --bench [--scenario NAME] [--hours H] [--seeds N]
+```
+
+`--bench` runs every allocation configuration headless on the same simulated workload and prints a
+table. See [live-control.md](live-control.md) for the dashboard, the agents and the Python API.
+
+## Live control tab
+
+The last tab is a continuously running, agent-driven allocator with a real-time dashboard. The scenario
+sidebar on the left is hidden on this tab, because the dashboard has its own controls. Everything is
+documented in [live-control.md](live-control.md), and Tutorial lessons 11–17 walk through it.
+
 ## Running the tests
 
 ```bash

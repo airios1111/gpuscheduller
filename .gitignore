@@ -5,3 +5,4 @@ venv/
 .idea/
 *.egg-info/
 .pytest_cache/
+dumps/
