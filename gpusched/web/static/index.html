@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Cluster & Parallel OS Control Dashboard</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>GPU Cluster & Parallel OS Control Dashboard</h1>
+      <p>From fundamental multiprocessing models to global AI infrastructure orchestration — agent-driven, real time</p>
+    </div>
+    <div class="status" id="status"></div>
+  </header>
+  <div class="layout">
+    <nav id="nav"></nav>
+    <main id="main"><p class="hint">Loading…</p></main>
+  </div>
+  <div id="toast"></div>
+  <pre id="jserr" style="display:none"></pre>
+  <script src="/static/charts.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

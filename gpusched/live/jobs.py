@@ -48,6 +48,8 @@ class LiveJob:
     failures: int = 0
     lost_work: float = 0.0  # GPU-seconds of progress thrown away
     note: str = ""
+    location: str = "cluster"  # or "cloud" when burst to the cloud pool
+    command: str = ""  # real backend only: command to run (empty = the built-in demo job)
 
     @property
     def total_gpus(self) -> int:

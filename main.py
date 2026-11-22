@@ -6,6 +6,8 @@
     python main.py --live               live agent dashboard (simulated GPUs)
     python main.py --bench [--scenario NAME] [--hours H] [--seeds N]
                                         headless benchmark of allocation configs
+    python main.py --web [--backend sim|dry-run|local|remote]
+                                        web dashboard (storyboard modules, live cluster)
 """
 from __future__ import annotations
 
@@ -44,6 +46,19 @@ def parse_args(argv=None):
     live.add_argument("--list-scenarios", action="store_true", help="list live scenarios and exit")
     live.add_argument("--hours", type=float, default=6.0, help="simulated hours per benchmark run")
     live.add_argument("--seeds", type=int, default=2, help="random seeds per benchmark config")
+    web = p.add_argument_group("web dashboard and real GPUs")
+    web.add_argument("--web", action="store_true", help="start the web dashboard")
+    web.add_argument("--host", default="127.0.0.1", help="bind address (default: local only)")
+    web.add_argument("--port", type=int, default=8050)
+    web.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    web.add_argument("--backend", choices=["sim", "dry-run", "local", "remote"], default="sim",
+                     help="sim: simulated cluster; dry-run: real processes, fake GPU telemetry; "
+                          "local: this machine's NVIDIA GPUs; remote: node daemons (--node-urls, --token)")
+    web.add_argument("--node-urls", help="comma-separated node daemon URLs for --backend remote")
+    web.add_argument("--token", help="shared secret of the node daemons")
+    web.add_argument("--dry-run-gpus", type=int, default=4, help="GPUs to simulate with --backend dry-run")
+    web.add_argument("--allow-commands", action="store_true",
+                     help="let the dashboard submit jobs with custom commands (real backends)")
     return p.parse_args(argv)
 
 
@@ -103,6 +118,34 @@ def run_bench(args) -> int:
     return 0
 
 
+def run_web(args) -> int:
+    from gpusched.web.server import serve
+
+    backend = None
+    if args.backend != "sim":
+        from gpusched.real import LocalNode, RealBackend, RemoteNode
+
+        if args.backend == "dry-run":
+            nodes = [LocalNode("dry-run", dry_run_gpus=args.dry_run_gpus, allow_commands=args.allow_commands)]
+        elif args.backend == "local":
+            nodes = [LocalNode("local", allow_commands=args.allow_commands)]
+        else:
+            if not args.node_urls or not args.token:
+                print("--backend remote needs --node-urls URL[,URL...] and --token", file=sys.stderr)
+                return 2
+            nodes = [RemoteNode(u.strip(), args.token) for u in args.node_urls.split(",") if u.strip()]
+        try:
+            backend = RealBackend(nodes)
+        except Exception as e:  # noqa: BLE001 - report nvidia-smi / connection problems clearly
+            print(f"cannot start the {args.backend} backend: {e}", file=sys.stderr)
+            return 2
+    if args.scenario not in __import__("gpusched.live", fromlist=["SCENARIOS"]).SCENARIOS:
+        print(f"unknown scenario {args.scenario!r}; use --list-scenarios", file=sys.stderr)
+        return 2
+    serve(args.host, args.port, args.scenario, backend, args.allow_commands, not args.no_browser)
+    return 0
+
+
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
@@ -121,6 +164,8 @@ def main(argv=None) -> int:
         return run_cli(args)
     if args.bench:
         return run_bench(args)
+    if args.web:
+        return run_web(args)
     if args.live:
         from gpusched.gui.live_dashboard import main as live_main
 

@@ -1,118 +1,117 @@
 # GPU Scheduler Lab
 
-A GPU cluster scheduling lab with a desktop GUI, in two parts:
+A GPU cluster scheduling lab with three front ends over one engine. There are no third-party
+dependencies, and you need no GPU, Docker or Kubernetes unless you want to drive real GPUs.
 
-1. **Replay simulator.** It covers Track A of the *GPU Allocation Lab* (fragmentation,
-   bin-packing, gang scheduling and quotas), plus backfill, topology-aware placement, multi-tenant
-   borrowing and preemption, and MIG slice packing.
-2. **⚡ Live control.** A continuously running, **agent-driven GPU allocator**:
-   - **Agents:** a supervisor runs a feedback loop over interactive, batch and long-running workload
-     agents and per-node agents.
-   - **Dashboard:** a real-time view of queues, GPUs and parameters, with operator controls to
-     interrupt, kill, checkpoint, protect, allocate, re-prioritise, timestamp, dump and restore.
-   - **Local simulation environment:** fake GPUs with telemetry and fault injection, so everything
-     can be tested on your machine.
+1. **Web dashboard** (`python main.py --web`): the *GPU Cluster & Parallel OS Control Dashboard*.
+   It has 15 modules ("builds") in 5 phases, laid out like the Evolution Storyboard. Each module
+   combines live controls on an agent-driven GPU cluster with interactive models (parallel OS
+   models, Amdahl, NCCL, 3D parallelism, roofline, MIG, TCO, RLHF, and more). The theory draws on
+   the [LLNL Introduction to Parallel Computing tutorial](https://hpc.llnl.gov/documentation/tutorials/introduction-parallel-computing-tutorial).
+2. **Desktop app** (`python main.py`): the original tkinter GUI, unchanged. It includes the replay
+   simulator (fragmentation, bin-packing, gang scheduling, quotas, backfill, topology, MIG) and the
+   ⚡ Live control tab.
+3. **CLI and Python API**: headless simulations, benchmarks and scripts.
 
-No GPU, Docker or Kubernetes is needed, and there are no third-party dependencies.
-
-![Live control dashboard](docs/images/live_annotated.png)
+![Web dashboard: storyboard](docs/images/web_home.png)
 
 ## Quick start
 
-Requires Python 3.10+ with tkinter, which ships with the python.org Windows and macOS installers.
+Requires Python 3.10+ (tkinter only for the desktop app).
 
 ```bash
-python main.py                    # full app (Tutorial, Workload, Simulation, Compare, MIG, Live control)
-python main.py --live             # live agent dashboard in its own window
-python -m unittest discover tests # run the test suite
+python main.py --web                       # web dashboard on a simulated cluster → http://127.0.0.1:8050
+python main.py --web --backend dry-run     # real job processes, simulated GPU telemetry
+python main.py --web --backend local       # this machine's NVIDIA GPUs
+python main.py                             # desktop app (tutorial, replay simulator, live control)
+python -m unittest discover tests          # 55 tests
 ```
 
-On first launch, open the **Tutorial** tab:
-- Lessons 0–10 cover the replay simulator.
-- Lessons 11–17 cover the live agent system.
+## The agent hierarchy
 
-Every lesson has buttons that set up exactly the state it describes, with screenshots inline.
+![Agent hierarchy](docs/images/diagram_hierarchy.svg)
 
-## What you can do
+- **Supervisor:** runs a feedback loop every simulated minute. It measures KPIs against targets and
+  tunes the interactive headroom, preemption wait, class shares, priority aging, checkpoint
+  interval (Young's formula) and optimizer weight.
+- **Class agents** (interactive, batch, long-running): each has its own queue order and placement.
+  - Queue orders: priority + aging, FIFO, SRPT, **Tiresias**, **Themis**.
+  - Placement: best-fit, first-fit, spread, topology-aware.
+  - Optional **branch-and-bound lookahead optimizer**.
+- **Facility agents:** autoscaler, cloud bursting, chaos schedule, canary driver rollouts,
+  predictive HBM maintenance, cost and energy metering, SLA alerts.
+- **Node agents:** watch health and cordon failing nodes.
+- **Backend:** either `SimBackend` or `RealBackend`.
+  - `SimBackend` simulates GPUs with telemetry, power caps, fan curves and thermal throttling,
+    storage I/O, ECC errors, link drops, stragglers and TEE overhead.
+  - `RealBackend` runs jobs as processes on NVIDIA GPUs, locally or through token-protected node
+    daemons.
 
-| Tab | Purpose |
+All diagrams are collected in [docs/diagrams.md](docs/diagrams.md).
+
+| Live cluster | Build 09: 3D parallelism |
 |---|---|
-| **Tutorial** | 18 guided lessons with one-click setups and inline screenshots |
-| **Workload** | Edit the job list, generate random workloads, load or save JSON |
-| **Simulation** | Replay a run: animated GPU map, utilisation and queue timeline, job states with reasons, event log, metrics |
-| **Compare** | Run a workload under every combination of policies and rank them |
-| **MIG planner** | Pack MIG instances (1g…7g) onto A100/H100 GPUs, respecting valid slice offsets |
-| **⚡ Live control** | Agent hierarchy with a feedback loop, real-time dashboard, operator controls, fault injection, benchmark |
-
-### Live control at a glance
-
-- **Agent hierarchy:**
-  - A *supervisor* measures the KPIs every minute and tunes the interactive headroom, the
-    preemption wait, the class shares, priority aging, the checkpoint interval (Young's formula) and
-    the optimizer weight toward your targets.
-  - *Class agents* each run their own queue order and placement.
-  - *Node agents* watch health and cordon failing nodes.
-- **Allocation algorithms:**
-  - Queue orders: priority + aging, FIFO, SRPT, **Tiresias 2D-LAS** and **Themis finish-time fairness**.
-  - Placement: best-fit, first-fit, spread and topology-aware.
-  - A **branch-and-bound lookahead optimizer** that packs several queued jobs at once.
-- **Operator controls:** interrupt and resume, kill, checkpoint, protect from preemption, allocate
-  now (with or without preemption), priority, timestamp markers, full-state dump and restore, and
-  cordon and drain.
-- **Simulation environment:**
-  - Simulated GPUs with utilisation, memory, temperature and power.
-  - Slowdowns that depend on placement (NVLink domain, node, rack).
-  - Random faults and stragglers.
-  - Five scripted scenarios and a headless benchmark.
-
-| | |
-|---|---|
-| ![Trends](docs/images/tut_trends.png) | ![Faults](docs/images/tut_faults.png) |
+| ![Live](docs/images/web_live.png) | ![Build 09](docs/images/web_b09.png) |
 
 ## Command line
 
 ```bash
-# Replay simulator
-python main.py --list-presets
-python main.py --cli --preset "EASY backfill" --blocking skip --events
-python main.py --cli --jobs my_workload.json --quotas team-a=8,team-b=8 --preemption on
+# Web dashboard
+python main.py --web [--scenario NAME] [--port 8050] [--host 127.0.0.1]
+python main.py --web --backend remote --node-urls http://gpu1:7070,http://gpu2:7070 --token SECRET
+python -m gpusched.real.daemon --token SECRET [--host 0.0.0.0] [--dry-run 8]   # on each GPU server
 
-# Live agent system
+# Live agent system (desktop)
 python main.py --live --scenario "Interactive storm"
 python main.py --list-scenarios
 python main.py --bench --scenario "Batch flood" --hours 6 --seeds 3
+
+# Replay simulator
+python main.py --list-presets
+python main.py --cli --preset "EASY backfill" --blocking skip --events
 python main.py --help
 ```
 
-The `--cli` exit code is `1` if any job ended stuck (deadlock or starvation).
-
 ## Documentation
 
-- [docs/live-control.md](docs/live-control.md): the live agent system, with its architecture,
-  feedback loop, algorithms, seven step-by-step examples, a reference for every control, benchmark
-  results and how to connect real GPUs.
-- [docs/tutorial.md](docs/tutorial.md): the hands-on tutorial for the replay simulator, with expected results.
-- [docs/user-guide.md](docs/user-guide.md): every control in the GUI and CLI, and the workload JSON format.
-- [docs/algorithms.md](docs/algorithms.md): the replay simulator's policies, metrics and limits.
+| Document | Contents |
+|---|---|
+| [docs/web-dashboard.md](docs/web-dashboard.md) | the web dashboard: layout, colour code, all 15 builds, 8 step-by-step examples, HTTP API, what is modelled |
+| [docs/diagrams.md](docs/diagrams.md) | every diagram: agent hierarchy, feedback loop, job lifecycle, preemption, system architecture, real-backend sequence, request flow, canary, checkpoint timeline, storyboard map |
+| [docs/real-backend.md](docs/real-backend.md) | running on real NVIDIA GPUs: dry-run, local, multi-node daemons, job protocol, security |
+| [docs/live-control.md](docs/live-control.md) | the live agent system in depth: feedback rules, algorithms, benchmark results |
+| [docs/tutorial.md](docs/tutorial.md) | hands-on tutorial for the replay simulator |
+| [docs/user-guide.md](docs/user-guide.md) | desktop GUI and CLI reference, workload JSON |
+| [docs/algorithms.md](docs/algorithms.md) | the replay simulator's policies and metrics |
+
+The desktop app's **Tutorial** tab has 18 lessons, and the web dashboard has a 10-step **Guided tour**.
 
 ## Project layout
 
 ```
-main.py                    entry point (GUI by default; --cli, --live, --bench)
+main.py                    entry point (desktop GUI; --web, --live, --bench, --cli)
 gpusched/
-  model.py                 Job, ClusterConfig, Cluster (GPU ownership), NVLink topologies
-  placement.py             placement policies (all-or-nothing pod placement)
-  simulator.py             discrete-event replay simulator, queueing, quotas, backfill, metrics
-  workloads.py             scenario presets, random generator, JSON I/O
-  mig.py                   MIG profiles and first-fit-decreasing slice packer
+  model.py placement.py simulator.py workloads.py mig.py   replay simulator
   live/
     jobs.py                live jobs, workload classes, arrival generator
-    backend.py             Backend interface + SimBackend (simulated GPUs, telemetry, faults)
+    backend.py             Backend interface + SimBackend (simulated GPUs, power, thermal, I/O, ECC)
     algorithms.py          queue orders (Tiresias, Themis, …) and the branch-and-bound optimizer
     agents.py              supervisor (feedback loop), class agents, node agents
+    facility.py            facility agents: cost, autoscaler, cloud burst, chaos, canary, maintenance, alerts
     controller.py          clock, operator commands, KPIs, dump/restore
     env.py                 scenarios, headless runner, benchmark
-  gui/                     tkinter app (one module per tab; live_dashboard.py, live_panels.py)
-tests/                     replay-simulator and live-system tests
-docs/                      tutorials, user guide, algorithm references, screenshots
+  real/
+    nvsmi.py               nvidia-smi telemetry & NVLink topology (+ dry-run telemetry)
+    node.py                process management per node (LocalNode, RemoteNode)
+    daemon.py              token-protected HTTP node daemon
+    backend.py             RealBackend
+    demo_job.py            reference checkpointable job
+  web/
+    models.py              analytical models (OS models, Amdahl, NCCL, MTTR, 3D parallelism, roofline, …)
+    modules.py             the 15 builds: inputs, live panels, concepts (LLNL tutorial)
+    server.py              HTTP server, live session, API, /metrics
+    static/                index.html, app.css, charts.js, app.js
+  gui/                     tkinter desktop app
+tests/                     replay simulator, live system, real backend, web dashboard
+docs/                      documentation, diagrams (SVG + Mermaid), screenshots
 ```

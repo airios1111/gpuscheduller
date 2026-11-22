@@ -187,7 +187,13 @@ class NodeAgent:
             elif faults == 0 and self.auto_cordoned and n in ctrl.cordoned:
                 ctrl.cordon(n, False, f"node agent n{n}: GPUs repaired")
                 self.auto_cordoned = False
-        if n in ctrl.cordoned:
+        if n in ctrl.powered_off:
+            self.status = "booting" if n in ctrl.booting else "off"
+        elif n in ctrl.link_down:
+            self.status = "link down"
+        elif n in ctrl.maintenance:
+            self.status = "upgrading"
+        elif n in ctrl.cordoned:
             self.status = "cordoned"
         elif faults or slow:
             self.status = "degraded"
@@ -271,7 +277,8 @@ class Supervisor:
 
     def _preempt_pass(self, ctrl: "LiveController", view) -> int:
         now, n = ctrl.now, 0
-        running = [j for j in ctrl.jobs.values() if j.state == "running" and not j.protected]
+        running = [j for j in ctrl.jobs.values() if j.state == "running" and not j.protected
+                   and j.location != "cloud"]
         # 1) Urgent: interactive jobs that waited too long preempt lower-priority work.
         for job in ctrl.agents["interactive"].queue(ctrl):
             if job.wait(now) < self.p("preempt_wait"):

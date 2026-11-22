@@ -15,6 +15,7 @@ from ..placement import place_pods
 from .agents import Supervisor, default_agents, default_params, NodeAgent, ClassAgent
 from .algorithms import eff_priority, place
 from .backend import SimBackend
+from .facility import Facility
 from .jobs import CLASSES, CLASS_LABELS, LiveJob, WorkloadGenerator
 
 OFF = "#off"  # marker for GPUs that are cordoned or faulty in the scheduling view
@@ -58,6 +59,12 @@ class LiveController:
         self._next_sched = 0.0
         self._dirty = True
         self._seq = 0
+        # Node states managed by facility agents (all empty unless those agents are used).
+        self.powered_off: set[int] = set()
+        self.booting: dict[int, float] = {}
+        self.link_down: dict[int, float] = {}
+        self.maintenance: set[int] = set()
+        self.facility = Facility(self)
 
     # ------------------------------------------------------------------ helpers
     def log(self, src: str, kind: str, msg: str, job: Optional[str] = None) -> None:
@@ -66,20 +73,26 @@ class LiveController:
         if len(self.events) > 5000:
             del self.events[:1000]
 
+    def node_unschedulable(self, n: int) -> bool:
+        return (n in self.cordoned or n in self.powered_off or n in self.booting or n in self.link_down
+                or n in self.maintenance)
+
     def view(self) -> Cluster:
         v = self.cluster.clone()
         for n, row in enumerate(v.owner):
+            blocked = self.node_unschedulable(n)
             for g, o in enumerate(row):
-                if o is None and (n in self.cordoned or not self.backend.healthy(n, g)):
+                if o is None and (blocked or not self.backend.healthy(n, g)):
                     row[g] = OFF
         return v
 
     def usable_gpus(self) -> int:
         return sum(1 for n, s in enumerate(self.cluster.specs) for g in range(s.gpus)
-                   if n not in self.cordoned and self.backend.healthy(n, g))
+                   if not self.node_unschedulable(n) and self.backend.healthy(n, g))
 
     def usage(self, cls: str) -> int:
-        return sum(j.total_gpus for j in self.jobs.values() if j.state == "running" and j.cls == cls)
+        return sum(j.total_gpus for j in self.jobs.values()
+                   if j.state == "running" and j.cls == cls and j.location != "cloud")
 
     def running(self) -> list[LiveJob]:
         return [j for j in self.jobs.values() if j.state == "running"]
@@ -112,6 +125,7 @@ class LiveController:
             view.allocate(job.id, placement)
         wait = self.now - job.queued_since
         job.state, job.placement, job.run_start = "running", placement, self.now
+        job.location = "cluster"
         if job.first_start is None:
             job.first_start = self.now
         if job.cls == "long" and job.last_ckpt < job.run_start:
@@ -124,11 +138,25 @@ class LiveController:
         self.log(by, "start", f"{job.id} started after {wait:,.0f}s on {where} (speed {job.speed:.2f})", job.id)
         self._dirty = True
 
-    def _release(self, job: LiveJob, view: Optional[Cluster] = None) -> None:
+    def start_cloud(self, job: LiveJob, egress: float, price: float) -> None:
+        """Run a queued job on the (simulated) cloud spot pool instead of the cluster."""
+        wait = self.now - job.queued_since
+        job.state, job.placement, job.run_start, job.location = "running", [], self.now, "cloud"
+        if job.first_start is None:
+            job.first_start = self.now
+        self.backend.launch(job, self.now)
+        job.ckpt_until = self.now + egress  # data staging / egress before compute starts
+        self.starts.append((self.now, job.cls, wait))
+        job.note = f"burst to cloud at ${price:.2f}/GPU-h (egress {egress:.0f}s)"
+        self.log("cloud-burst", "start", f"{job.id} burst to the cloud after {wait:,.0f}s "
+                                         f"({job.total_gpus} GPU at ${price:.2f}/GPU-h)", job.id)
+        self._dirty = True
+
+    def _release(self, job: LiveJob, view: Optional[Cluster] = None, graceful: bool = False) -> None:
         self.cluster.release(job.id)
         if view is not None and view is not self.cluster:
             view.release(job.id)
-        self.backend.stop(job)
+        self.backend.stop(job, graceful=graceful)
         job.placement = []
 
     def _requeue(self, job: LiveJob, view, kind: str, src: str, reason: str, keep_progress: bool) -> None:
@@ -138,7 +166,7 @@ class LiveController:
         else:
             job.progress = job.ckpt_progress
         job.lost_work += lost * job.total_gpus
-        self._release(job, view)
+        self._release(job, view, graceful=keep_progress)
         job.state, job.queued_since, job.ckpt_until = "queued", self.now, 0.0
         self.interrupts.append((self.now, job.cls, kind, lost * job.total_gpus))
         job.note = f"{kind}: {reason}"
@@ -161,7 +189,7 @@ class LiveController:
         job = self._get(job_id)
         if job.state == "running":
             job.ckpt_progress = job.progress  # graceful: state is saved before release
-            self._release(job)
+            self._release(job, graceful=True)
             self.interrupts.append((self.now, job.cls, "interrupted", 0.0))
         elif job.state != "queued":
             return f"{job_id} is {job.state}; only running or queued jobs can be interrupted"
@@ -224,7 +252,7 @@ class LiveController:
         victims = []
         if pl is None and preempt:
             mine = eff_priority(job, self.now, self.sup.p("aging"))
-            cands = sorted((v for v in self.running() if not v.protected
+            cands = sorted((v for v in self.running() if not v.protected and v.location != "cloud"
                             and eff_priority(v, self.now, self.sup.p("aging")) < mine),
                            key=lambda v: (v.priority, -(v.run_start or 0)))
             found = self.sup._victims(view, job, cands, policy)
@@ -260,17 +288,17 @@ class LiveController:
             self._requeue(j, None, "drained", "operator", f"n{node} drained", keep_progress=True)
         return f"n{node} drained: {len(moved)} job(s) requeued with progress saved"
 
-    def inject_fault(self, node: int, gpu: int) -> None:
+    def inject_fault(self, node: int, gpu: int, reason: str = "fault injected", src: str = "operator") -> None:
         self.backend.inject_fault(node, gpu, self.now)
-        self.log("operator", "fault", f"GPU n{node}/{gpu} fault injected")
-        self._on_fault(node, gpu)
+        self.log(src, "fault", f"GPU n{node}/{gpu} {reason}")
+        self._on_fault(node, gpu, reason)
 
-    def _on_fault(self, node: int, gpu: int) -> None:
+    def _on_fault(self, node: int, gpu: int, reason: str = "fault") -> None:
         owner = self.cluster.owner[node][gpu]
         if owner and owner in self.jobs and self.jobs[owner].state == "running":
             job = self.jobs[owner]
             job.failures += 1
-            self._requeue(job, None, "failed", "backend", f"GPU n{node}/{gpu} fault (restart from checkpoint)",
+            self._requeue(job, None, "failed", "backend", f"GPU n{node}/{gpu} {reason} (restart from checkpoint)",
                           keep_progress=False)
         self._dirty = True
 
@@ -297,11 +325,21 @@ class LiveController:
                 if ev[0] == "finished" and self.jobs.get(ev[1]) and self.jobs[ev[1]].state == "running":
                     self._finish(self.jobs[ev[1]])
                 elif ev[0] == "gpu_fault":
-                    self.log("backend", "fault", f"GPU n{ev[1]}/{ev[2]} failed (Xid)")
-                    self._on_fault(ev[1], ev[2])
+                    reason = ev[4] if len(ev) > 4 else "Xid error"
+                    self.log("backend", "fault", f"GPU n{ev[1]}/{ev[2]} failed ({reason})")
+                    self._on_fault(ev[1], ev[2], reason)
+                elif ev[0] == "job_failed" and self.jobs.get(ev[1]) and self.jobs[ev[1]].state == "running":
+                    job = self.jobs[ev[1]]
+                    job.failures += 1
+                    self._requeue(job, None, "failed", "backend", ev[2], keep_progress=False)
+                    if job.failures >= 3:
+                        self._release(job)
+                        job.state, job.end, job.note = "killed", self.now, f"failed 3 times: {ev[2]}"
+                        self.log("backend", "kill", f"{job.id} gave up after 3 failures ({ev[2]})", job.id)
                 elif ev[0] == "repaired":
                     self.log("backend", "repair", f"GPU n{ev[1]}/{ev[2]} repaired")
                     self._dirty = True
+            self.facility.step(h)
             interval = self.sup.p("ckpt_interval")
             for job in self.running():
                 if job.cls == "long" and self.now - job.last_ckpt >= interval and not job.checkpointing(self.now):
@@ -372,10 +410,33 @@ class LiveController:
              "params": {k: p.value for k, p in self.sup.params.items()}}
         k = self.kpis()
         h.update({"interactive_p95": k["interactive_p95"], "long_wait": k["long_wait"],
-                  "batch_wait": k["batch_wait"], "fragmentation": k["fragmentation"]})
+                  "batch_wait": k["batch_wait"], "fragmentation": k["fragmentation"],
+                  "map": self.map_snapshot(), "cost": dict(self.facility.cost.last),
+                  "cloud_gpus": self.facility.cloud.used(self),
+                  "throttled": sum(1 for n, s in enumerate(self.cluster.specs) for g in range(s.gpus)
+                                   if self.backend.throttled[n][g])})
         self.history.append(h)
         if len(self.history) > 6000:
             del self.history[:1000]
+
+    def map_snapshot(self) -> list[str]:
+        """One string per node, one char per GPU: . free, i/b/l class, x failed, o off/booting, m maintenance."""
+        out = []
+        for n, row in enumerate(self.cluster.owner):
+            chars = []
+            for g, o in enumerate(row):
+                if not self.backend.healthy(n, g):
+                    chars.append("x")
+                elif o is not None and o in self.jobs:
+                    chars.append(self.jobs[o].cls[0])
+                elif n in self.powered_off or n in self.booting:
+                    chars.append("o")
+                elif n in self.maintenance or n in self.link_down:
+                    chars.append("m")
+                else:
+                    chars.append(".")
+            out.append("".join(chars))
+        return out
 
     # ------------------------------------------------------------------ dump / restore
     def to_dict(self) -> dict:
@@ -389,6 +450,9 @@ class LiveController:
             "jobs": [j.to_dict() for j in self.jobs.values()],
             "owner": self.cluster.owner,
             "cordoned": sorted(self.cordoned),
+            "powered_off": sorted(self.powered_off),
+            "link_down": {str(k): v for k, v in self.link_down.items()},
+            "facility": self.facility.to_dict(),
             "supervisor": self.sup.to_dict(),
             "agents": {c: a.to_dict() for c, a in self.agents.items()},
             "generator": self.gen.to_dict(),
@@ -412,6 +476,22 @@ class LiveController:
         return path
 
     @classmethod
+    def for_backend(cls, backend, seed: int = 1) -> "LiveController":
+        """A controller for an existing backend (e.g. RealBackend): the cluster shape comes from the backend.
+
+        The random workload generator is off: on real GPUs, jobs come from the operator.
+        """
+        specs = backend.specs
+        cfg = ClusterConfig(nodes=len(specs), gpus_per_node=specs[0].gpus, topology="nvswitch",
+                            nodes_per_rack=max(1, sum(1 for s in specs if s.rack == 0)))
+        c = cls(cfg, seed=seed, backend=backend)
+        c.cluster = Cluster(specs)
+        c.gen.enabled = False
+        c.log("environment", "backend", f"backend '{backend.name}': {len(specs)} node(s) x {specs[0].gpus} GPU(s)"
+                                        + (" [dry run]" if getattr(backend, "dry_run", False) else ""))
+        return c
+
+    @classmethod
     def from_dict(cls, d: dict) -> "LiveController":
         if d.get("format") != "gpusched-live-dump/1":
             raise ValueError("not a gpusched live dump")
@@ -421,6 +501,9 @@ class LiveController:
         c.jobs = {j["id"]: LiveJob.from_dict(j) for j in d["jobs"]}
         c.cluster.owner = [list(r) for r in d["owner"]]
         c.cordoned = set(d.get("cordoned", []))
+        c.powered_off = set(d.get("powered_off", []))
+        c.link_down = {int(k): v for k, v in d.get("link_down", {}).items()}
+        c.facility.load(d.get("facility", {}))
         c.sup.load(d.get("supervisor", {}))
         for k, a in d.get("agents", {}).items():
             if k in c.agents:

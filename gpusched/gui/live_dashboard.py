@@ -14,7 +14,8 @@ from .live_panels import (HEAT, STATUS, AlgorithmsPanel, BenchmarkPanel, Environ
 SPEEDS = {"1x (real time)": 1, "10x": 10, "60x (1 min/s)": 60, "300x (5 min/s)": 300, "900x (15 min/s)": 900}
 TICK_MS = 200
 GAP = 3
-NODE_STATUS = {"ok": "#2e9d57", "busy": "#3b6fb6", "hot": "#e8743b", "degraded": "#d64541", "cordoned": "#8a8f98"}
+NODE_STATUS = {"ok": "#2e9d57", "busy": "#3b6fb6", "hot": "#e8743b", "degraded": "#d64541", "cordoned": "#8a8f98",
+               "off": "#4b5563", "booting": "#8b5cf6", "link down": "#b91c1c", "upgrading": "#0ea5e9"}
 SRC_COLORS = {"supervisor": "#7b3fa0", "operator": "#111111", "backend": "#c0392b", "environment": "#8a6d00",
               "node agent": "#555555"}
 COLOR_MODES = ["Workload class", "Utilisation %", "Temperature °C", "Memory GB", "Priority"]

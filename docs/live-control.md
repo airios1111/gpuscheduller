@@ -1,5 +1,8 @@
 # Live Control: an agent-driven GPU allocator
 
+> See also: the [web dashboard](web-dashboard.md), which adds facility agents, 15 storyboard
+> modules and real GPUs, and [all diagrams](diagrams.md).
+
 The **⚡ Live control** tab, also opened with `python main.py --live`, runs a GPU cluster
 continuously. A hierarchy of software agents allocates GPUs to three workload types: interactive,
 batch and long-running. A feedback loop tunes the key parameters while it runs, and a real-time
@@ -436,8 +439,8 @@ A real backend would map these to, for example:
 - A checkpoint signal to the training framework.
 - DCGM or `nvidia-smi` queries for telemetry and Xid errors.
 
-It would also update `job.progress` from the job's own heartbeats. **Only the simulated backend is
-implemented**, and the simulator is where policies should be tested first.
+It would also update `job.progress` from the job's own heartbeats. A real backend is now implemented:
+see [real-backend.md](real-backend.md). Test policies in the simulator first.
 
 ## Limitations
 
