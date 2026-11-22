@@ -1,0 +1,174 @@
+"""Core data model: jobs, nodes, cluster topology."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Optional
+
+# Topology presets: how the GPUs inside one node are grouped into NVLink domains.
+TOPOLOGIES = {
+    "NVSwitch (all-to-all)": "nvswitch",
+    "NVLink quads (2x4)": "quads",
+    "NVLink pairs (4x2)": "pairs",
+    "PCIe only (no NVLink)": "pcie",
+}
+
+
+@dataclass
+class Job:
+    """A training/inference job made of `pods` pods, each needing `gpus_per_pod` GPUs.
+
+    Every pod must sit on a single node (as in Kubernetes). `est_duration` is the
+    user's runtime estimate, used only by backfill; it defaults to the true duration.
+    """
+
+    id: str
+    gpus_per_pod: int
+    pods: int = 1
+    duration: float = 60.0
+    arrival: float = 0.0
+    team: str = "default"
+    est_duration: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.gpus_per_pod < 1:
+            raise ValueError(f"{self.id}: gpus_per_pod must be >= 1")
+        if self.pods < 1:
+            raise ValueError(f"{self.id}: pods must be >= 1")
+        if self.duration <= 0:
+            raise ValueError(f"{self.id}: duration must be > 0")
+        if self.arrival < 0:
+            raise ValueError(f"{self.id}: arrival must be >= 0")
+
+    @property
+    def total_gpus(self) -> int:
+        return self.gpus_per_pod * self.pods
+
+    @property
+    def estimate(self) -> float:
+        return self.est_duration if self.est_duration is not None else self.duration
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        if d["est_duration"] is None:
+            del d["est_duration"]
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Job":
+        return cls(
+            id=str(d["id"]),
+            gpus_per_pod=int(d["gpus_per_pod"]),
+            pods=int(d.get("pods", 1)),
+            duration=float(d.get("duration", 60.0)),
+            arrival=float(d.get("arrival", 0.0)),
+            team=str(d.get("team", "default")),
+            est_duration=(float(d["est_duration"]) if d.get("est_duration") is not None else None),
+        )
+
+
+@dataclass(frozen=True)
+class NodeSpec:
+    name: str
+    gpus: int
+    domains: tuple  # tuple of tuples of GPU indices sharing an NVLink domain
+    rack: int
+
+    def domain_of(self, gpu: int) -> int:
+        for i, dom in enumerate(self.domains):
+            if gpu in dom:
+                return i
+        raise ValueError(gpu)
+
+
+def make_domains(gpus: int, topology: str) -> tuple:
+    size = {"nvswitch": gpus, "quads": 4, "pairs": 2, "pcie": 1}[topology]
+    size = max(1, min(size, gpus))
+    return tuple(tuple(range(s, min(s + size, gpus))) for s in range(0, gpus, size))
+
+
+@dataclass(frozen=True)
+class ClusterConfig:
+    nodes: int = 2
+    gpus_per_node: int = 8
+    topology: str = "nvswitch"
+    nodes_per_rack: int = 4
+
+    def __post_init__(self) -> None:
+        if self.nodes < 1 or self.gpus_per_node < 1 or self.nodes_per_rack < 1:
+            raise ValueError("nodes, gpus_per_node and nodes_per_rack must be >= 1")
+        if self.topology not in TOPOLOGIES.values():
+            raise ValueError(f"unknown topology {self.topology!r}")
+
+    @property
+    def total_gpus(self) -> int:
+        return self.nodes * self.gpus_per_node
+
+
+class Cluster:
+    """Mutable allocation state: owner[node][gpu] = job id or None."""
+
+    def __init__(self, specs: list[NodeSpec], owner: Optional[list[list]] = None):
+        self.specs = specs
+        self.owner = owner if owner is not None else [[None] * s.gpus for s in specs]
+
+    @classmethod
+    def build(cls, cfg: ClusterConfig) -> "Cluster":
+        domains = make_domains(cfg.gpus_per_node, cfg.topology)
+        specs = [
+            NodeSpec(f"n{i}", cfg.gpus_per_node, domains, i // cfg.nodes_per_rack)
+            for i in range(cfg.nodes)
+        ]
+        return cls(specs)
+
+    def clone(self) -> "Cluster":
+        return Cluster(self.specs, [row[:] for row in self.owner])
+
+    # --- queries -------------------------------------------------------
+    @property
+    def total_gpus(self) -> int:
+        return sum(s.gpus for s in self.specs)
+
+    def free_gpus(self, node: int) -> list[int]:
+        return [g for g, o in enumerate(self.owner[node]) if o is None]
+
+    def free_count(self, node: int) -> int:
+        return sum(1 for o in self.owner[node] if o is None)
+
+    @property
+    def free_total(self) -> int:
+        return sum(self.free_count(n) for n in range(len(self.specs)))
+
+    @property
+    def used_total(self) -> int:
+        return self.total_gpus - self.free_total
+
+    def stranded_free(self) -> int:
+        """Free GPUs sitting on partially used nodes (unusable for whole-node jobs)."""
+        total = 0
+        for n, spec in enumerate(self.specs):
+            f = self.free_count(n)
+            if 0 < f < spec.gpus:
+                total += f
+        return total
+
+    def snapshot(self) -> tuple:
+        return tuple(tuple(row) for row in self.owner)
+
+    # --- mutation ------------------------------------------------------
+    def allocate(self, job_id: str, placement: list[tuple[int, tuple]]) -> None:
+        for node, gpus in placement:
+            for g in gpus:
+                if self.owner[node][g] is not None:
+                    raise RuntimeError(f"GPU n{node}/{g} already held by {self.owner[node][g]}")
+        for node, gpus in placement:
+            for g in gpus:
+                self.owner[node][g] = job_id
+
+    def release(self, job_id: str) -> int:
+        freed = 0
+        for row in self.owner:
+            for g, o in enumerate(row):
+                if o == job_id:
+                    row[g] = None
+                    freed += 1
+        return freed

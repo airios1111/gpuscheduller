@@ -1,0 +1,139 @@
+"""Placement policies: which node(s) and GPUs a job's pods land on.
+
+All functions are pure with respect to the Cluster: they work on a scratch copy of
+the free-GPU sets and return a placement, or None if the request does not fit.
+A placement is a list of (node_index, gpu_indices) tuples, one per pod.
+"""
+from __future__ import annotations
+
+from typing import Iterable, Optional
+
+from .model import Cluster, Job, NodeSpec
+
+PLACEMENTS = {
+    "best-fit (bin-pack)": "binpack",
+    "first-fit": "firstfit",
+    "spread (least-allocated)": "spread",
+    "topology-aware bin-pack": "topology",
+}
+
+Placement = list[tuple[int, tuple]]
+
+
+def _choose_gpus(spec: NodeSpec, free: set, k: int, topo_aware: bool) -> tuple:
+    """Pick k GPUs from `free` on a node."""
+    if not topo_aware:
+        return tuple(sorted(free)[:k])
+    by_domain = []
+    for dom in spec.domains:
+        avail = sorted(g for g in dom if g in free)
+        if avail:
+            by_domain.append(avail)
+    # Best fit: the smallest NVLink domain that holds the whole pod.
+    fitting = [d for d in by_domain if len(d) >= k]
+    if fitting:
+        best = min(fitting, key=lambda d: (len(d), d[0]))
+        return tuple(best[:k])
+    # Otherwise span as few domains as possible.
+    chosen: list[int] = []
+    for d in sorted(by_domain, key=lambda d: (-len(d), d[0])):
+        chosen.extend(d[: k - len(chosen)])
+        if len(chosen) == k:
+            break
+    return tuple(sorted(chosen))
+
+
+def _domain_leftover(spec: NodeSpec, free: set, k: int) -> int:
+    """Free GPUs left in the tightest NVLink domain that holds k GPUs (large if none does)."""
+    left = [sum(1 for g in dom if g in free) - k for dom in spec.domains]
+    fitting = [x for x in left if x >= 0]
+    return min(fitting) if fitting else 1_000
+
+
+def max_domain(spec: NodeSpec) -> int:
+    return max(len(d) for d in spec.domains)
+
+
+def _pick_node(
+    specs: list[NodeSpec],
+    free: list[set],
+    k: int,
+    policy: str,
+    candidates: Iterable[int],
+    used_nodes: list[int],
+) -> Optional[int]:
+    options = [n for n in candidates if len(free[n]) >= k]
+    if not options:
+        return None
+    if policy == "firstfit":
+        return options[0]
+    if policy == "binpack":
+        return min(options, key=lambda n: (len(free[n]) - k, n))
+    if policy == "spread":
+        return min(options, key=lambda n: (-len(free[n]), n))
+    if policy == "topology":
+        racks = {specs[u].rack for u in used_nodes}
+
+        def score(n: int):
+            return (
+                0 if n in used_nodes else 1,  # co-locate pods of one job
+                0 if (not racks or specs[n].rack in racks) else 1,  # stay inside a rack
+                _domain_leftover(specs[n], free[n], k),  # best fit at NVLink-domain level
+                len(free[n]) - k,  # then bin-pack at node level
+                n,
+            )
+
+        return min(options, key=score)
+    raise ValueError(f"unknown placement policy {policy!r}")
+
+
+def _place_pods(
+    cluster: Cluster, k: int, pods: int, policy: str, free: list[set], candidates: list[int]
+) -> Optional[Placement]:
+    placement: Placement = []
+    used_nodes: list[int] = []
+    for _ in range(pods):
+        n = _pick_node(cluster.specs, free, k, policy, candidates, used_nodes)
+        if n is None:
+            return None
+        gpus = _choose_gpus(cluster.specs[n], free[n], k, policy == "topology")
+        free[n].difference_update(gpus)
+        placement.append((n, gpus))
+        used_nodes.append(n)
+    return placement
+
+
+def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str) -> Optional[Placement]:
+    """Place `pods` pods all-or-nothing. Returns None if any pod does not fit."""
+    free_all = [set(cluster.free_gpus(n)) for n in range(len(cluster.specs))]
+    all_nodes = list(range(len(cluster.specs)))
+    if policy == "topology" and pods > 1:
+        # Smallest topology domain that fits: try single racks first, tightest first.
+        racks: dict[int, list[int]] = {}
+        for n, s in enumerate(cluster.specs):
+            racks.setdefault(s.rack, []).append(n)
+        need = gpus_per_pod * pods
+        rack_order = sorted(
+            (r for r, ns in racks.items() if sum(len(free_all[n]) for n in ns) >= need),
+            key=lambda r: (sum(len(free_all[n]) for n in racks[r]), r),
+        )
+        for r in rack_order:
+            free = [set(f) for f in free_all]
+            p = _place_pods(cluster, gpus_per_pod, pods, policy, free, racks[r])
+            if p is not None:
+                return p
+    return _place_pods(cluster, gpus_per_pod, pods, policy, [set(f) for f in free_all], all_nodes)
+
+
+def place_job(cluster: Cluster, job: Job, policy: str, pods: Optional[int] = None) -> Optional[Placement]:
+    return place_pods(cluster, job.gpus_per_pod, job.pods if pods is None else pods, policy)
+
+
+def can_ever_fit(cluster: Cluster, job: Job) -> bool:
+    """Would the job fit on an empty cluster?"""
+    empty = Cluster(cluster.specs)
+    return place_pods(empty, job.gpus_per_pod, job.pods, "firstfit") is not None
+
+
+def domains_spanned(spec: NodeSpec, gpus: Iterable[int]) -> int:
+    return len({spec.domain_of(g) for g in gpus})
