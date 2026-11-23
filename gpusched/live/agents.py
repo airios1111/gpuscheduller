@@ -53,7 +53,7 @@ def default_params(total_gpus: int) -> dict[str, Param]:
         Param("share_interactive", "Interactive share", 0.15, 0.05, 0.6, "", "Guaranteed fraction of the cluster for interactive jobs"),
         Param("share_batch", "Batch share", 0.35, 0.15, 0.8, "", "Guaranteed fraction for batch jobs"),
         Param("share_long", "Long-running share", 0.50, 0.20, 0.8, "", "Guaranteed fraction for long-running jobs"),
-        Param("reserve", "Interactive headroom", max(2, total_gpus // 16), 0, max(4, total_gpus // 3), "GPUs",
+        Param("reserve", "Interactive headroom", min(max(2, total_gpus // 16), total_gpus // 4), 0, max(4, total_gpus // 3), "GPUs",
               "Free GPUs that batch/long may not borrow, kept for interactive bursts", integer=True),
         Param("preempt_wait", "Interactive preempt after", 60.0, 5.0, 900.0, "s",
               "An interactive job waiting this long may preempt lower-priority work"),

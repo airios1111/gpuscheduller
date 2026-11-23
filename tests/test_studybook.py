@@ -1,0 +1,44 @@
+"""The study book is generated from the models; check it builds and quotes the models' numbers."""
+import math
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import build_studybook as SB  # noqa: E402
+from gpusched.live.backend import power_perf  # noqa: E402
+from gpusched.web import models as M  # noqa: E402
+
+
+class TestStudyBook(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = SB.build()
+
+    def test_structure(self):
+        self.assertEqual(self.html.count('<div class="chnum">Chapter '), 21)
+        self.assertGreaterEqual(len(SB.FORMULAS), 60)
+        self.assertGreaterEqual(len(SB.EXERCISES), 45)
+        self.assertEqual(len({f[0] for f in SB.FORMULAS}), len(SB.FORMULAS))  # formula ids unique
+        for img in ("diagram_hierarchy.svg", "diagram_feedback_loop.svg", "live_decisions.png"):
+            self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", "images", img)), img)
+
+    def test_quotes_model_numbers(self):
+        for value in ("19.64×", "77.1 GB", "1.45 TFLOPS/W", "295 FLOP/B", "2.31×", "month 43", "9.5 min", "2.0 GB"):
+            self.assertIn(value, self.html)
+
+    def test_formulas_match_code(self):
+        self.assertAlmostEqual(M.amdahl(0.95, 1024), 1 / (0.95 / 1024 + 0.05))
+        self.assertAlmostEqual(power_perf(550), (480 / 630) ** (1 / 3))
+        self.assertAlmostEqual(power_perf(300), 0.5 ** (1 / 3) * 230 / 315)
+        r, t, _ = M.nccl_times(64, 2 ** 20, 6e-6, 50e9)
+        self.assertAlmostEqual(r, 2 * 63 * 6e-6 + 2 * 63 / 64 * 2 ** 20 / 50e9)
+        self.assertAlmostEqual(t, 2 * 6 * 6e-6 + 2 * 2 ** 20 / 50e9)
+        self.assertIn("329 s", self.html)  # Young: sqrt(2*30*1800)
+        self.assertEqual(round(math.sqrt(2 * 30 * 1800)), 329)
+
+
+if __name__ == "__main__":
+    unittest.main()

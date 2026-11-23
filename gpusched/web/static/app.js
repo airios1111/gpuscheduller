@@ -91,11 +91,12 @@ function renderHeader(st) {
   if (!s.dataset.built) {
     s.dataset.built = 1;
     s.innerHTML = `<span class="pill dark" id="hb"></span><span class="pill" id="hh"></span><span class="clock" id="hc"></span>
-      <button class="btn" id="hrun"></button><select id="hspeed" title="simulation speed">${[1, 10, 60, 300, 900, 3600].map(v => `<option value="${v}">${v}×</option>`).join("")}</select>
+      <button class="btn" id="hrun"></button><button class="btn" id="hstep" title="advance the clock by 10 simulated minutes">+10 min</button><select id="hspeed" title="simulation speed">${[1, 10, 60, 300, 900, 3600].map(v => `<option value="${v}">${v}×</option>`).join("")}</select>
       <select id="hsc" title="scenario"></select><button class="btn" id="hreset" title="restart the scenario">⟲</button>
       <button class="btn" id="hts" title="timestamp this moment">⏱</button><button class="btn" id="hdump" title="snapshot (dump state)">💾</button>
       <a class="btn" href="#/live" title="active alerts"><span id="hal">🔔 0</span></a>`;
     $("#hrun").onclick = () => cmd({ cmd: ST.running ? "pause" : "run" }, true);
+    $("#hstep").onclick = () => cmd({ cmd: "step", seconds: 600 }, true);
     $("#hspeed").onchange = e => cmd({ cmd: "speed", value: +e.target.value }, true);
     $("#hreset").onclick = () => cmd({ cmd: "reset", scenario: $("#hsc").value });
     $("#hts").onclick = () => { const n = prompt("Note for this timestamp:", ""); if (n !== null) cmd({ cmd: "timestamp", note: n }); };
@@ -110,7 +111,7 @@ function renderHeader(st) {
   const sc = $("#hsc");
   if (sc.options.length !== st.scenarios.length) sc.innerHTML = st.scenarios.map(x => `<option>${esc(x)}</option>`).join("");
   if (!focused(sc)) sc.value = st.scenario;
-  sc.disabled = $("#hreset").disabled = st.real;
+  sc.disabled = $("#hreset").disabled = $("#hstep").disabled = st.real;
   $("#hal").textContent = "🔔 " + st.alerts.active.length;
 }
 
@@ -744,7 +745,10 @@ function learnPage() {
 }
 
 function route() {
-  const hash = location.hash || "#/home", main = $("#main");
+  // "#/m/b09?shot" hides the chrome so documentation screenshots show only the working area.
+  const raw = location.hash || "#/home", shot = raw.endsWith("?shot");
+  document.body.classList.toggle("shot", shot);
+  const hash = shot ? raw.slice(0, -5) : raw, main = $("#main");
   let key = "home";
   if (hash.startsWith("#/m/") && REG.modules.find(m => m.id === hash.slice(4))) { key = hash.slice(4); page = modulePage(key); }
   else if (hash === "#/live") { key = "live"; page = livePage(); }

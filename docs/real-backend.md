@@ -11,7 +11,9 @@ above it changes.
 >
 > Run it on a GPU machine first with a short demo job (below) before trusting it with real work.
 
+**New to this? Follow the step-by-step [GPU setup guide](gpu-setup-guide.md).**
 See [diagrams.md](diagrams.md#6-real-backend-one-job-end-to-end) for the sequence diagram.
+
 
 ## Three ways to run
 
@@ -70,7 +72,8 @@ The protocol works the same on Linux and Windows and needs no signals:
 3. **Resume.** When restarted, continue from your checkpoint. The directory is kept between restarts.
 4. **Finish.** Exit **0** when done. Any other exit code is treated as a failure: the job is requeued from its checkpoint, and killed after 3 failures.
 
-`gpusched/real/demo_job.py` is a complete, 100-line reference implementation.
+`gpusched/real/demo_job.py` is a complete, 100-line reference implementation, and
+[`examples/job_template.py`](../examples/job_template.py) is a template to copy for your own script.
 
 ## What each control does on real hardware
 

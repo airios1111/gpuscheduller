@@ -176,3 +176,8 @@ table.t tr.warn td { background: #fffbeb; } table.t tr.bad td { background: #fef
 #toast div.err { background: var(--red); }
 .diagram { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin-bottom: 16px; }
 .diagram h4 { margin: 4px 6px 8px; }
+
+/* documentation screenshot mode (#/...?shot) */
+body.shot header.top, body.shot nav, body.shot .modhead, body.shot details.concepts { display: none !important; }
+body.shot .layout { grid-template-columns: 1fr; }
+body.shot main { padding: 12px 16px; max-width: none; }
