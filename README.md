@@ -76,11 +76,12 @@ python main.py --help
 
 | Document | Contents |
 |---|---|
-| [docs/study-book.pdf](docs/study-book.pdf) | **Study book** (≈60 pages): every concept and formula behind the lab — parallel computing, scheduling, the agent feedback loop, interconnects, power, reliability, economics, LLM training and serving — with worked examples, charts, exercises and a formula sheet ([HTML](docs/study-book.html)) |
+| [docs/study-book.pdf](docs/study-book.pdf) | **Study book** (≈110 pages): every concept and formula behind the lab — parallel computing, scheduling, the agent feedback loop, interconnects, power, reliability, economics, LLM training and serving — with worked examples, charts, exercises and a formula sheet ([HTML](docs/study-book.html)) |
 | [docs/storyboard.pdf](docs/storyboard.pdf) | **Evolution Storyboard**: the project's 4 milestones and all 15 dashboard builds as illustrated cards, with the agent hierarchy and feedback loop ([HTML](docs/storyboard.html)) |
 | [docs/dashboard-tutorial.md](docs/dashboard-tutorial.md) | **Hands-on tutorial**: 16 lessons (≈3 h) with steps, the exact results to expect, screenshots and self-checks ([PDF](docs/dashboard-tutorial.pdf)) |
 | [docs/web-dashboard.md](docs/web-dashboard.md) | the web dashboard: layout, colour code, all 15 builds, 8 step-by-step examples, HTTP API, what is modelled |
 | [docs/diagrams.md](docs/diagrams.md) | every diagram: agent hierarchy, feedback loop, job lifecycle, preemption, system architecture, real-backend sequence, request flow, canary, checkpoint timeline, storyboard map |
+| [docs/gpu-cli-refresher.md](docs/gpu-cli-refresher.md) | **GPU command-line refresher**: `nvidia-smi` (inspect, watch, query, power, MIG, errors), `CUDA_VISIBLE_DEVICES`, topology, Docker/Slurm/Kubernetes, profilers, and this project's own commands (also Appendix E of the study book) |
 | [docs/gpu-setup-guide.md](docs/gpu-setup-guide.md) | **Connecting to real GPUs, step by step**: dry-run rehearsal, one machine, several servers, your own training script ([template](examples/job_template.py)), running as a service, troubleshooting |
 | [docs/real-backend.md](docs/real-backend.md) | running on real NVIDIA GPUs: dry-run, local, multi-node daemons, job protocol, security |
 | [docs/live-control.md](docs/live-control.md) | the live agent system in depth: feedback rules, algorithms, benchmark results |
@@ -119,6 +120,7 @@ gpusched/
 examples/job_template.py   template for your own scheduler-aware training script
 tools/build_docs.py        regenerates the storyboard and tutorial (HTML, PDF, Markdown)
 tools/build_studybook.py   regenerates the study book (HTML, PDF)
+tools/gpu_cli.py           GPU command refresher (source of docs/gpu-cli-refresher.md and Appendix E)
 tests/                     replay simulator, live system, real backend, web dashboard, tutorial numbers
 docs/                      documentation, diagrams (SVG + Mermaid), screenshots
 ```

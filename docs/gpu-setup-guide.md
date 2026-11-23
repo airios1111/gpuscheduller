@@ -2,7 +2,8 @@
 
 This guide takes you from a fresh copy of the project to the dashboard driving real NVIDIA GPUs:
 first on one machine, then across several servers. Every step ends with a check that tells you it
-worked. For the design and the full protocol, see [real-backend.md](real-backend.md).
+worked. For the design and the full protocol, see [real-backend.md](real-backend.md). For the
+`nvidia-smi` and other GPU commands you will use along the way, see the [GPU command-line refresher](gpu-cli-refresher.md).
 
 | Step | What you do | Time |
 |---|---|---|

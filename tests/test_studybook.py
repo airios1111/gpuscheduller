@@ -25,6 +25,15 @@ class TestStudyBook(unittest.TestCase):
         for img in ("diagram_hierarchy.svg", "diagram_feedback_loop.svg", "live_decisions.png"):
             self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", "images", img)), img)
 
+    def test_cli_refresher(self):
+        import gpu_cli
+        self.assertIn('id="appE"', self.html)
+        with open(gpu_cli.MD_PATH, encoding="utf-8") as f:
+            self.assertEqual(f.read(), gpu_cli.to_markdown(), "run python tools/gpu_cli.py")
+        for sec in gpu_cli.SECTIONS:
+            for cmd, desc, tag in sec["rows"]:
+                self.assertIn(tag, ("", *gpu_cli.TAGS), cmd)
+
     def test_every_formula_is_explained(self):
         from studybook_explain import EXPLAIN
         titles = [f[2] for f in SB.FORMULAS]

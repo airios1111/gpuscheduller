@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from build_docs import e, to_pdf  # noqa: E402
 from studybook_explain import EXPLAIN  # noqa: E402
 import studybook_diagrams as D  # noqa: E402
+import gpu_cli  # noqa: E402
 from gpusched.live import backend as BE  # noqa: E402
 from gpusched.live.algorithms import TIRESIAS_STARVE, TIRESIAS_THRESHOLDS  # noqa: E402
 from gpusched.live.agents import DEFAULT_TARGETS, default_params  # noqa: E402
@@ -71,6 +72,7 @@ p { margin: 6px 0 8px; }
 .fig.diag img { border: none; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; margin: 6px 0 12px; break-inside: avoid; }
 th { text-align: left; background: #f8fafc; border-bottom: 1px solid #cbd5e1; padding: 5px 7px; } td { border-bottom: 1px solid #e2e8f0; padding: 4px 7px; vertical-align: top; }
+table.cli { break-inside: auto; } table.cli tr { break-inside: avoid; } code.cli { background: #f1f5f9; color: #0f172a; font-size: 10.5px; word-break: break-word; }
 code { background: #e2e8f0; padding: 0 4px; border-radius: 4px; font-size: 11.5px; }
 pre { background: #0f172a; color: #e2e8f0; padding: 9px 13px; border-radius: 8px; font-size: 11.5px; white-space: pre-wrap; break-inside: avoid; }
 .toc { columns: 2; column-gap: 28px; font-size: 12.5px; } .toc div { break-inside: avoid; margin-bottom: 8px; }
@@ -1336,7 +1338,7 @@ def toc(titles: list[str]) -> str:
             out.append(f"<div><b>Part {PARTS[i]}</b>")
             part = i
         out.append(f'<a href="#ch{i}">{i}. {t}</a>')
-    out.append("</div><div><b>Appendices</b><a href='#appA'>A. Formula sheet</a><a>B. Glossary</a><a>C. Answers</a><a>D. References</a></div>")
+    out.append("</div><div><b>Appendices</b><a href='#appA'>A. Formula sheet</a><a>B. Glossary</a><a>C. Answers</a><a>D. References</a><a href='#appE'>E. GPU command-line refresher</a></div>")
     return '<section class="brk"><h2 class="ch">Contents</h2><div class="toc">' + "".join(out) + "</div></section>"
 
 
@@ -1349,7 +1351,7 @@ def build() -> str:
         html_ = fn()
         chapters.append(html_)
         titles.append(html_.split('<h2 class="ch">', 1)[1].split("</h2>", 1)[0])
-    body = cover() + toc(titles) + howto() + "".join(chapters) + appendix_formulas() + appendix_glossary() + appendix_answers() + appendix_refs()
+    body = cover() + toc(titles) + howto() + "".join(chapters) + appendix_formulas() + appendix_glossary() + appendix_answers() + appendix_refs() + gpu_cli.to_html()
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GPU Scheduler Lab — Study Book</title>
 <style>{CSS}</style></head><body><div class="wrap">{body}</div></body></html>"""
 
