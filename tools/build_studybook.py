@@ -19,6 +19,7 @@ from build_docs import e, to_pdf  # noqa: E402
 from studybook_explain import EXPLAIN  # noqa: E402
 import studybook_diagrams as D  # noqa: E402
 import gpu_cli  # noqa: E402
+import studybook_cuda  # noqa: E402
 from gpusched.live import backend as BE  # noqa: E402
 from gpusched.live.algorithms import TIRESIAS_STARVE, TIRESIAS_THRESHOLDS  # noqa: E402
 from gpusched.live.agents import DEFAULT_TARGETS, default_params  # noqa: E402
@@ -1229,6 +1230,112 @@ without signals:</p>
                  ("Why does the scheduler take the minimum progress over pods?", "All pods of a gang must finish; the slowest pod determines the job's real progress.")])}""")
 
 
+def ch22() -> str:
+    n = 4096
+    work = 2 * n ** 3
+    tmin = work / 8.1e12
+    return chapter(None, "Hands-on: CUDA and the scheduler on a cloud GPU", [
+        "get a free NVIDIA GPU in the cloud and check it",
+        "compile and run CUDA code with nvcc",
+        "run the node daemon and a checkpointing job on real hardware",
+        "read the results and fix the usual problems"], f"""
+<p>Every chapter so far works without an NVIDIA GPU. This one uses a real one. If your computer has no NVIDIA GPU
+(the machine this book was built on has only Intel graphics), rent one for an hour or use a free one. You need nothing
+installed locally except a web browser. The notebook <code>examples/cuda_colab.ipynb</code> holds every step; this
+chapter explains what each step does and what you should see.</p>
+<h3>Where to get a GPU</h3>
+{table(["Option", "What you get", "Good for"], [
+        ["<b>Google Colab</b> (free tier)", "a Linux VM with one NVIDIA T4 (16 GB), CUDA and nvcc installed; sessions end after some idle time and a few hours of use", "this chapter: everything below runs there"],
+        ["Kaggle notebooks", "free T4 or P100 GPUs with a weekly quota", "the same notebook, uploaded"],
+        ["Cloud VM (AWS, Google Cloud, Azure)", "your own Linux machine with 1–8 GPUs, root access, billed per hour", "the full dashboard, power caps, several nodes (Chapter 21)"],
+        ["GPU rental services", "an SSH login to a GPU machine, often cheaper per hour", "the same as a cloud VM"]])}
+<p>With the free option you cannot be root, so the commands that need root (power caps, clock locks, MIG, Appendix E) do
+not work there. Everything else in this chapter does.</p>
+{diagram(studybook_cuda.cloud_diagram(), "What runs where. Your browser only shows the notebook; the CUDA compiler, the node daemon, the demo job and the GPU all live on the cloud machine.")}
+
+<h3>Step 1: open the notebook on a GPU</h3>
+<ol>
+<li>Go to <code>colab.research.google.com</code> and sign in with a Google account.</li>
+<li><i>File → Open notebook → GitHub</i>. The repository is private: tick <i>Include private repos</i> and allow Colab to
+read your GitHub account. Choose <code>gpuscheduller</code> and <code>examples/cuda_colab.ipynb</code>. (Or download the file
+and use <i>File → Upload notebook</i>.)</li>
+<li><i>Runtime → Change runtime type → T4 GPU → Save</i>. Without this the machine has no GPU and the first cell fails.</li>
+<li>Run the cells from top to bottom with <b>Shift+Enter</b>. A cell line starting with <code>!</code> runs a shell command on
+the VM; <code>%%writefile name</code> saves the cell as a file.</li>
+</ol>
+{key("The cloud machine is temporary. When the session ends, every file on it is gone, including compiled programs, checkpoints and the cloned project. Download anything you want to keep.")}
+
+<h3>Step 2: check the GPU (notebook part 1)</h3>
+<p><code>nvidia-smi</code> should show a <i>Tesla T4</i>. Its header gives the driver version and the newest CUDA that driver
+supports; <code>nvcc --version</code> gives the installed toolkit (Appendix F, <i>Three CUDA versions</i>). The query line shows
+compute capability <b>7.5</b>, the number <code>nvcc -arch</code> needs.</p>
+
+<h3>Step 3: compile and run CUDA (parts 2 and 3)</h3>
+{table(["Cell", "What it does", "Expected result"], [
+        ["<code>%%writefile add.cu</code>", "saves the vector-add program of Appendix F", "<code>Writing add.cu</code>"],
+        ["<code>nvcc -O2 -arch=native add.cu -o add && ./add</code>", "compiles for this GPU and runs it", "<code>c[0] = 3.0, c[n-1] = 3.0</code>"],
+        ["<code>who.cu</code>", "4 blocks × 64 threads print their indices", "lines like <code>block 2, thread 1 -> i = 129 (warp 0)</code>, blocks in any order"],
+        ["<code>-arch=sm_90</code>", "compiles for an H100 only", "<code>CUDA error: no kernel image is available …</code>, caught by the error check"],
+        ["CPU vs GPU timing", f"a {n:,} × {n:,} matrix multiply three ways", "the GPU is many times faster than the CPU; the run without synchronize() looks impossibly fast"]])}
+<p>The timing cell turns its measurements into a rate with the formula below. The rate falls short of the peak because
+no real kernel reaches it and cloud GPUs often run below their boost clock.</p>
+{formula("Achieved throughput of a matrix multiply", "rate = " + fr("2<i>n</i>³", "<i>t</i>") + " &nbsp;&nbsp; efficiency = " + fr("rate", "peak"),
+             f"For n = {n:,}: 2n³ = {work:.3g} FLOP. At the T4's fp32 peak of 8.1 TFLOP/s that takes at least {tmin * 1e3:.0f} ms.")}
+{example("Reading the timing cell", f"Suppose the GPU line shows 25 ms. Rate = {work:.3g} / 0.025 s = {work / 0.025 / 1e12:.1f} TFLOP/s, "
+             f"efficiency = {work / 0.025 / 8.1e12:.0%} of the fp32 peak. If the no-synchronize line shows 0.05 ms, it would claim "
+             f"{work / 0.05e-3 / 1e12:,.0f} TFLOP/s, far above any GPU: proof that it measured only the launch.")}
+
+<h3>Step 4: GPU commands (part 4)</h3>
+<p>The commands of Appendix E on one GPU: <code>nvidia-smi -L</code>, the CSV query, <code>topo -m</code> (a single GPU has no
+NVLink, so the matrix is trivial), the clock event reasons, and <code>dmon</code> for five seconds. Run part 4 again while the
+demo job of part 5 is running to see utilisation, power and temperature rise.</p>
+
+<h3>Step 5: the scheduler's node daemon on the GPU (part 5)</h3>
+<p>Part 5 clones the project and does by hand what the dashboard does through <code>--backend remote</code> (Chapter 21):</p>
+<ol>
+<li><b>Clone.</b> A private repository needs a GitHub token. Create a <i>fine-grained</i> token with read-only <i>Contents</i>
+access to this one repository and paste it into the hidden prompt. It is used once and not stored in the notebook. Delete
+the token on GitHub when you are done.</li>
+<li><b>Start the daemon</b> (<code>python -u -m gpusched.real.daemon --token …</code>). It prints its name and <code>1 GPU(s)</code>.
+<code>/info</code> returns the GPU's name, memory and power limit as read by <code>nvidia-smi</code>.</li>
+<li><b>Launch</b> the demo job for 60 s on GPU 0. Every 3 s, <code>/poll</code> shows progress rising, the GPU's utilisation near
+100 %, its memory, temperature and power. <code>nvidia-smi --query-compute-apps</code> shows the job's Python process.</li>
+<li><b>Checkpoint</b>: <code>ckpt</code> jumps up to the current progress.</li>
+<li><b>Suspend</b> (graceful stop): the job saves, exits with <b>code 3</b>, and <code>running</code> becomes false.</li>
+<li><b>Resume</b> (<code>resume: true</code>): progress continues from the saved value, not from 0 %. The tail of
+<code>output.log</code> shows the job's own messages.</li>
+</ol>
+{table(["Check", "What it proves"], [
+        ["/info shows Tesla T4 with real memory and power limit", "the nvidia-smi parsing of the real backend works on this driver"],
+        ["utilisation near 100 % while the job runs", "the job really computes on the GPU it was given (CUDA_VISIBLE_DEVICES)"],
+        ["exit code 3 after stop, then resume above 0 %", "the checkpoint protocol works end to end"]])}
+<p>These three checks are the first test of the project on real NVIDIA hardware; until now it was tested only with
+recorded <code>nvidia-smi</code> output and dry runs. If a reading shows 0 or a step fails, the cell output is the bug report.</p>
+
+<h3>Going further: the full dashboard on a cloud VM</h3>
+<p>On a cloud VM or rented GPU machine with SSH access, follow Chapter 21 and <code>docs/gpu-setup-guide.md</code> directly:
+<code>python main.py --web --backend local --no-browser</code> on the VM, and <code>ssh -L 8050:127.0.0.1:8050 user@vm</code> from your
+computer, then open <code>http://127.0.0.1:8050</code>. With root you can also try the power-cap slider. With several VMs,
+run one daemon per VM and <code>--backend remote</code> on one of them.</p>
+
+<h3>Troubleshooting</h3>
+{table(["Problem", "Cause and fix"], [
+        ["<code>nvidia-smi: command not found</code> / no GPU", "the runtime type is CPU: <i>Runtime → Change runtime type → T4 GPU</i>"],
+        ["no GPU available / usage limits", "the free tier has run out for now; try later, use Kaggle, or a paid VM"],
+        ["<code>no kernel image is available</code> on add.cu", "compiled for another GPU: use <code>-arch=native</code> (or <code>-arch=sm_75</code> for a T4)"],
+        ["git clone: authentication failed", "the token is wrong, expired or lacks read access to this repository"],
+        ["<code>No module named gpusched</code>", "the working directory is not the project: run the clone cell (it does <code>%cd gpuscheduller</code>)"],
+        ["<code>Address already in use</code> (port 7070)", "a daemon from an earlier run is still alive: run the clean-up cell or <i>Runtime → Restart session</i>"],
+        ["everything gone after a break", "the session ended and the VM was deleted: run the notebook again from the top"]])}
+{key("Cloud GPUs cost money once you leave a free tier, billed while the machine runs, not only while it computes. Stop or delete paid VMs when you finish, keep the daemon's token secret, and never open port 7070 or 8050 to the internet: use SSH tunnels.")}
+{questions([("The timing cell shows 40 ms for the 4,096 × 4,096 fp32 multiply on a T4. What fraction of the 8.1 TFLOP/s peak is that?",
+                  f"{work:.3g} FLOP / 0.040 s = {work / 0.04 / 1e12:.1f} TFLOP/s, about {work / 0.04 / 8.1e12:.0%} of the peak."),
+                 ("Why does the notebook start the daemon with python -u?",
+                  "Python buffers output sent to a pipe, so the daemon's start-up line would not arrive and readline() would wait forever. -u turns the buffering off."),
+                 ("After stop, the poll shows code 3 and ckpt 0.68. Where will the job resume, and why not at 0?",
+                  "At 68 %: the job saved checkpoint.json before exiting, and on relaunch with resume it reads it back.")])}""")
+
+
 # ============================================================== appendices
 def appendix_formulas() -> str:
     rows = "".join(f"<tr><td>{fid}</td><td>{title}</td><td>{expr}</td></tr>" for fid, _, title, expr in FORMULAS)
@@ -1324,7 +1431,7 @@ def appendix_refs() -> str:
         "".join(f"<li>{r}</li>" for r in REFS) + "</ol></section>"
 
 
-CHAPTERS = [ch1, ch2, ch3, ch4, ch5, ch6, ch7, ch8, ch9, ch10, ch11, ch12, ch13, ch14, ch15, ch16, ch17, ch18, ch19, ch20, ch21]
+CHAPTERS = [ch1, ch2, ch3, ch4, ch5, ch6, ch7, ch8, ch9, ch10, ch11, ch12, ch13, ch14, ch15, ch16, ch17, ch18, ch19, ch20, ch21, ch22]
 PARTS = {1: "I · Foundations", 4: "II · Scheduling a GPU cluster", 7: "III · The agentic allocator", 11: "IV · Infrastructure",
          16: "V · LLM workloads", 21: "VI · Real GPUs"}
 
@@ -1338,7 +1445,7 @@ def toc(titles: list[str]) -> str:
             out.append(f"<div><b>Part {PARTS[i]}</b>")
             part = i
         out.append(f'<a href="#ch{i}">{i}. {t}</a>')
-    out.append("</div><div><b>Appendices</b><a href='#appA'>A. Formula sheet</a><a>B. Glossary</a><a>C. Answers</a><a>D. References</a><a href='#appE'>E. GPU command-line refresher</a></div>")
+    out.append("</div><div><b>Appendices</b><a href='#appA'>A. Formula sheet</a><a>B. Glossary</a><a>C. Answers</a><a>D. References</a><a href='#appE'>E. GPU command-line refresher</a><a href='#appF'>F. What is CUDA?</a></div>")
     return '<section class="brk"><h2 class="ch">Contents</h2><div class="toc">' + "".join(out) + "</div></section>"
 
 
@@ -1351,7 +1458,7 @@ def build() -> str:
         html_ = fn()
         chapters.append(html_)
         titles.append(html_.split('<h2 class="ch">', 1)[1].split("</h2>", 1)[0])
-    body = cover() + toc(titles) + howto() + "".join(chapters) + appendix_formulas() + appendix_glossary() + appendix_answers() + appendix_refs() + gpu_cli.to_html()
+    body = cover() + toc(titles) + howto() + "".join(chapters) + appendix_formulas() + appendix_glossary() + appendix_answers() + appendix_refs() + gpu_cli.to_html() + studybook_cuda.to_html()
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GPU Scheduler Lab — Study Book</title>
 <style>{CSS}</style></head><body><div class="wrap">{body}</div></body></html>"""
 

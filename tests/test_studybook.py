@@ -18,7 +18,7 @@ class TestStudyBook(unittest.TestCase):
         cls.html = SB.build()
 
     def test_structure(self):
-        self.assertEqual(self.html.count('<div class="chnum">Chapter '), 21)
+        self.assertEqual(self.html.count('<div class="chnum">Chapter '), 22)
         self.assertGreaterEqual(len(SB.FORMULAS), 60)
         self.assertGreaterEqual(len(SB.EXERCISES), 45)
         self.assertEqual(len({f[0] for f in SB.FORMULAS}), len(SB.FORMULAS))  # formula ids unique
@@ -28,11 +28,24 @@ class TestStudyBook(unittest.TestCase):
     def test_cli_refresher(self):
         import gpu_cli
         self.assertIn('id="appE"', self.html)
+        self.assertIn('id="appF"', self.html)
+        self.assertEqual(self.html.count('<b>Figure F.'), 3)
         with open(gpu_cli.MD_PATH, encoding="utf-8") as f:
             self.assertEqual(f.read(), gpu_cli.to_markdown(), "run python tools/gpu_cli.py")
         for sec in gpu_cli.SECTIONS:
             for cmd, desc, tag in sec["rows"]:
                 self.assertIn(tag, ("", *gpu_cli.TAGS), cmd)
+
+    def test_colab_notebook(self):
+        import json
+        import make_colab
+        with open(make_colab.PATH, encoding="utf-8") as f:
+            nb = json.load(f)
+        self.assertEqual(nb, make_colab.build(), "run python tools/make_colab.py")
+        for c in nb["cells"]:  # the Python cells must at least parse (IPython magics and ! lines removed)
+            if c["cell_type"] == "code" and not c["source"][0].startswith("%%"):
+                code = "".join(ln for ln in c["source"] if not ln.lstrip().startswith(("!", "%")))
+                compile(code, "cell", "exec")
 
     def test_every_formula_is_explained(self):
         from studybook_explain import EXPLAIN

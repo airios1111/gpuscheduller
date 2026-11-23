@@ -779,4 +779,17 @@ EXPLAIN: dict[str, dict] = {
             "progress and checkpoint are the minimum over pods.",
         moves=_ul(["One slow or stuck pod holds back the whole job's reported progress, which makes stragglers visible on the dashboard."]),
         limits="Relies on the job reporting honestly and regularly; a job that never writes progress.json shows 0%."),
+    "Achieved throughput of a matrix multiply": dict(
+        terms=[("<i>n</i>", "size of the square matrices (4,096 in the notebook)", "—"),
+               ("2<i>n</i>³", "floating-point operations: n² outputs, each n multiplies and n adds", "FLOP"),
+               ("<i>t</i>", "measured time, <b>after</b> torch.cuda.synchronize()", "s"),
+               ("peak", "the GPU's datasheet rate for that precision (T4: 8.1 TFLOP/s fp32, 65 fp16 on tensor cores)", "FLOP/s")],
+        why="Each of the n² output elements is a dot product of length n: n multiplications and n additions. Dividing the work "
+            "by the time gives the rate actually achieved; dividing by the peak shows how much of the hardware was used.",
+        moves=_ul(["Larger n raises efficiency: work grows as n³ but data only as n², so the arithmetic intensity (2n³ / 12n² "
+                   "FLOP per byte in fp32) climbs past the roofline ridge (Chapter 11).",
+                   "fp16 or bf16 uses the tensor cores: up to 8× the fp32 peak on a T4.",
+                   "Leaving out synchronize() measures only the launch, giving absurd values above the peak."]),
+        limits="Datasheet peaks assume boost clocks; a shared or hot cloud GPU runs slower. The first call is slower still "
+               "(library loading), which is why the notebook warms up first."),
 }
