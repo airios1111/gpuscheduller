@@ -25,6 +25,15 @@ class TestStudyBook(unittest.TestCase):
         for img in ("diagram_hierarchy.svg", "diagram_feedback_loop.svg", "live_decisions.png"):
             self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", "images", img)), img)
 
+    def test_every_formula_is_explained(self):
+        from studybook_explain import EXPLAIN
+        titles = [f[2] for f in SB.FORMULAS]
+        self.assertEqual([t for t in titles if t not in EXPLAIN], [])
+        self.assertEqual([t for t in EXPLAIN if t not in titles], [])  # no stale entries
+        self.assertEqual(self.html.count('<div class="ux">'), len(titles))
+        for t, d in EXPLAIN.items():
+            self.assertTrue(d["terms"] and d["why"] and d["moves"] and d["limits"], t)
+
     def test_quotes_model_numbers(self):
         for value in ("19.64×", "77.1 GB", "1.45 TFLOPS/W", "295 FLOP/B", "2.31×", "month 43", "9.5 min", "2.0 GB"):
             self.assertIn(value, self.html)

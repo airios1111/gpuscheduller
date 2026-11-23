@@ -16,6 +16,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from build_docs import e, to_pdf  # noqa: E402
+from studybook_explain import EXPLAIN  # noqa: E402
 from gpusched.live import backend as BE  # noqa: E402
 from gpusched.live.algorithms import TIRESIAS_STARVE, TIRESIAS_THRESHOLDS  # noqa: E402
 from gpusched.live.agents import DEFAULT_TARGETS, default_params  # noqa: E402
@@ -51,6 +52,11 @@ p { margin: 6px 0 8px; }
 .fr { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 3px; line-height: 1.35; }
 .fr > span:first-child { border-bottom: 1px solid #0f172a; padding: 0 4px 1px; } .fr > span:last-child { padding: 1px 4px 0; }
 .sq { white-space: nowrap; } .sq > span { border-top: 1px solid #0f172a; padding: 0 2px; }
+.ux { border: 1px solid #e0e7ff; border-top: none; border-radius: 0 0 8px 8px; margin: -12px 0 14px; padding: 8px 14px 6px; background: #fcfcff; font-size: 12.1px; }
+.ux .t { font-size: 11px; font-weight: 700; color: #4f46e5; text-transform: uppercase; letter-spacing: .5px; }
+.ux h5 { margin: 8px 0 3px; font-size: 11.5px; color: #3730a3; break-after: avoid; } .ux p { margin: 2px 0 6px; } .ux ul { margin: 2px 0 6px; padding-left: 18px; }
+.ux table { font-size: 11.5px; margin: 3px 0 6px; } .ux td.sym { white-space: nowrap; font-family: "Cambria Math", Cambria, serif; font-size: 13px; }
+.ux td.unit { color: #475569; } .ux th { background: #eef2ff; }
 .ex { border-left: 4px solid #0d9488; background: #f0fdfa; padding: 8px 14px; border-radius: 0 8px 8px 0; margin: 10px 0 12px; break-inside: avoid; }
 .ex .t { font-weight: 700; color: #0f766e; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
 .try { border-left: 4px solid #d97706; background: #fffbeb; padding: 8px 14px; border-radius: 0 8px 8px 0; margin: 10px 0 12px; break-inside: avoid; }
@@ -93,7 +99,19 @@ def formula(title: str, expr: str, where: str = "") -> str:
     fid = f"F{CH['n']}.{sum(1 for f in FORMULAS if f[1] == CH['n']) + 1}"
     FORMULAS.append((fid, CH["n"], title, expr))
     w = f'<div class="w">{where}</div>' if where else ""
-    return f'<div class="fx"><div class="t"><span class="id">{fid}</span>{title}</div><div class="x">{expr}</div>{w}</div>'
+    return f'<div class="fx"><div class="t"><span class="id">{fid}</span>{title}</div><div class="x">{expr}</div>{w}</div>' + explain(fid, title)
+
+
+def explain(fid: str, title: str) -> str:
+    d = EXPLAIN.get(title)
+    if not d:
+        return ""
+    terms = "".join(f"<tr><td class='sym'>{a}</td><td>{b}</td><td class='unit'>{c}</td></tr>" for a, b, c in d["terms"])
+    return (f'<div class="ux"><div class="t">Understanding {fid}</div>'
+            f'<h5>Every symbol</h5><table class="terms"><tr><th>Term</th><th>Meaning</th><th>Unit / typical value</th></tr>{terms}</table>'
+            f'<h5>Where it comes from</h5><p>{d["why"]}</p>'
+            f'<h5>What moves it</h5>{d["moves"]}'
+            f'<h5>Assumptions and limits</h5><p>{d["limits"]}</p></div>')
 
 
 def example(title: str, body: str) -> str:
@@ -295,7 +313,9 @@ def howto() -> str:
         ["VI. Real GPUs", "21", "the real backend, the job protocol and the job lifecycle"]])}
 <p>Each chapter has the same building blocks:</p>
 {table(["Box", "Meaning"], [
-        ['<span style="color:#3730a3;font-weight:700">F4.2 Formula</span>', "a formula exactly as the software computes it, with every symbol defined. All formulas are collected in Appendix A."],
+        ['<span style="color:#3730a3;font-weight:700">F4.2 Formula</span>', "a formula exactly as the software computes it. All formulas are collected in Appendix A."],
+        ['<span style="color:#4f46e5;font-weight:700">Understanding F4.2</span>', "directly under every formula: each symbol with its unit and typical value, where the formula comes from "
+         "(derivation or intuition), what moves the result (often with a small table computed from the code), and its assumptions and limits"],
         ['<span style="color:#0f766e;font-weight:700">Worked example</span>', "the formula applied to the lab's default numbers (computed from the code)"],
         ['<span style="color:#b45309;font-weight:700">Try it in the lab</span>', "where to see it in the web dashboard (Build NN) or the desktop app"],
         ['<span style="color:#6d28d9;font-weight:700">Key idea</span>', "the one thing to remember"],
