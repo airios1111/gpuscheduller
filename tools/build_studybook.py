@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from build_docs import e, to_pdf  # noqa: E402
 from studybook_explain import EXPLAIN  # noqa: E402
+import studybook_diagrams as D  # noqa: E402
 from gpusched.live import backend as BE  # noqa: E402
 from gpusched.live.algorithms import TIRESIAS_STARVE, TIRESIAS_THRESHOLDS  # noqa: E402
 from gpusched.live.agents import DEFAULT_TARGETS, default_params  # noqa: E402
@@ -84,7 +85,7 @@ pre { background: #0f172a; color: #e2e8f0; padding: 9px 13px; border-radius: 8px
 # ============================================================== math & layout helpers
 FORMULAS: list[tuple] = []  # (id, chapter, title, expression)
 EXERCISES: list[tuple] = []  # (chapter, question, answer)
-CH = {"n": 0}
+CH = {"n": 0, "fig": 0}
 
 
 def fr(a, b) -> str:
@@ -138,9 +139,21 @@ def table(cols, rows) -> str:
         "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
 
 
+def _fignum(cap: str) -> str:
+    CH["fig"] += 1
+    return f"<b>Figure {CH['n']}.{CH['fig']}.</b> {cap}"
+
+
 def fig(src: str, cap: str, diag: bool = False, width: str = "100%") -> str:
     return (f'<div class="fig{" diag" if diag else ""}" style="text-align:center"><img src="{src}" style="width:{width}">'
-            f'<div class="cap">{cap}</div></div>')
+            f'<div class="cap">{_fignum(cap)}</div></div>')
+
+
+def diagram(content, cap: str) -> str:
+    """An explanatory diagram: an SVG string or a line-chart dict from studybook_diagrams."""
+    if isinstance(content, dict):
+        return svg_line(content, cap=cap)
+    return f'<div class="chart">{content}<div class="cap">{_fignum(cap)}</div></div>'
 
 
 def metric(result: dict, label: str) -> str:
@@ -193,8 +206,8 @@ def svg_line(ch: dict, w: int = 660, h: int = 250, cap: str = "") -> str:
     if ly:  # whole decades, so the top and bottom ticks are labelled
         y0, y1 = 10.0 ** math.floor(math.log10(y0)), 10.0 ** math.ceil(math.log10(y1 * 1.02))
     else:
-        y0 = min(0.0, y0)
-        y1 = y1 * 1.06 if y1 > 0 else 1
+        y0 = ch.get("ymin", min(0.0, y0))
+        y1 = ch.get("ymax", y1 * 1.06 if y1 > 0 else 1)
     if x1 == x0:
         x1 = x0 + 1
     L, R, T, B = 58, 16, 30, 40
@@ -247,6 +260,7 @@ def svg_line(ch: dict, w: int = 660, h: int = 250, cap: str = "") -> str:
         legend.append(f'<span style="white-space:nowrap;margin:0 9px"><span style="display:inline-block;width:12px;height:3px;'
                       f'background:{s["color"]};vertical-align:middle;margin-right:4px"></span>{e(s["name"])}</span>')
     o.append("</svg>")
+    cap = _fignum(cap) if cap else cap
     leg = f'<div style="font-size:10.5px;color:#334155;margin:-4px 0 2px">{"".join(legend)}</div>' if len(legend) > 1 else ""
     c = f'<div class="cap">{cap}</div>' if cap else ""
     return f'<div class="chart">{"".join(o)}{leg}{c}</div>'
@@ -280,7 +294,7 @@ def svg_gantt(ch: dict, w: int = 660, cap: str = "") -> str:
     for t in _ticks(x0, x1, False):
         o.append(f'<text x="{fx(t):.1f}" y="{h - 14}" text-anchor="middle" fill="#64748b">{_fmt(t)}</text>')
     o.append(f'<text x="{(L + w - R) / 2}" y="{h - 2}" text-anchor="middle" fill="#334155">{e(ch.get("xlabel", ""))}</text></svg>')
-    c = f'<div class="cap">{cap}</div>' if cap else ""
+    c = f'<div class="cap">{_fignum(cap)}</div>' if cap else ""
     return f'<div class="chart">{"".join(o)}{c}</div>'
 
 
@@ -363,6 +377,7 @@ the bus saturates as more cores use it. <b>NUMA</b> (non-uniform): each socket h
 by load/store over an interconnect but costs more per hop. <b>NORMA</b> (no remote memory access): each node only sees its
 own memory; remote data must be <i>sent as a message</i> (MPI, NCCL). A GPU cluster is NORMA between nodes and NUMA-like
 inside a node (NVLink lets GPUs read each other's memory).</p>
+{diagram(D.numa_ring(), "Four NUMA sockets on a ring. Every hop adds 70 ns; the red path from socket 0 to socket 2 crosses two links.")}
 {formula("Memory latency between sockets (Build 01 model)",
              "<i>L</i><sub>NUMA</sub>(<i>i</i>,<i>j</i>) = 90 + 70·<i>h</i>(<i>i</i>,<i>j</i>) ns &nbsp;&nbsp; "
              "<i>L</i><sub>UMA</sub> = 100·(1 + 0.012·<i>n</i><sub>busy</sub>) ns &nbsp;&nbsp; "
@@ -402,6 +417,7 @@ patterns reappear in GPU schedulers, and the lab's agent hierarchy (Part III) is
         ["<b>SMP</b> (symmetric)", "one shared kernel and one ready queue; any core dispatches work while holding the kernel lock", "the lock: cores spin while another core dispatches"],
         ["<b>AMP</b> (master–slave)", "core 0 runs the scheduler and all I/O; the other cores only run user work", "the master core"],
         ["<b>Separate supervisor</b>", "one OS instance and queue per socket; idle sockets steal work by message", "load imbalance, paid for with work stealing"]])}
+{diagram(D.os_models(), "The three control models: one locked queue (SMP), a master core (AMP), or one OS per socket that steals work by message.")}
 <h3>The tick model behind Build 01</h3>
 <p>Time advances in ticks of 10 ns. A task needs 100 ticks of compute plus 50 memory accesses, so its service time is</p>
 {formula("Task service time", "<i>s</i> = 100 + 50·<i>L̄</i> / 100 ticks",
@@ -409,6 +425,7 @@ patterns reappear in GPU schedulers, and the lab's agent hierarchy (Part III) is
              "a separate supervisor dispatches in 2 ticks, plus 60 ticks when it steals a task from another socket.")}
 <h3>Queueing in one page</h3>
 <p>Every scheduler is a queue in front of servers. Three relations explain most of what you will see on the dashboard.</p>
+{diagram(D.queue_system(), "A queue in front of a server, with the three relations used throughout the book.")}
 {formula("Utilisation", "<i>ρ</i> = " + fr("<i>λ</i>", "<i>c</i>·<i>μ</i>") + " &nbsp;&nbsp; (stable only if <i>ρ</i> &lt; 1)",
              "<i>λ</i> = arrival rate, <i>μ</i> = 1/<i>s</i> = service rate of one server, <i>c</i> = number of servers.")}
 {formula("Little's law", "<i>L</i> = <i>λ</i> · <i>W</i>",
@@ -447,6 +464,7 @@ for a problem of <i>fixed size</i> (strong scaling).</p>
 {formula("Amdahl's law (strong scaling)", "<i>S</i>(<i>N</i>) = " + fr("1", fr("<i>P</i>", "<i>N</i>") + " + (1 − <i>P</i>)") +
              " &nbsp; ≤ &nbsp; " + fr("1", "1 − <i>P</i>"),
              "<i>P</i> = parallel fraction of the runtime, 1 − <i>P</i> = serial fraction, <i>N</i> = processors.")}
+{diagram(D.amdahl_bars(), "Amdahl's law as bars: more processors shrink only the blue parallel part; the red serial part stays and sets the ceiling.")}
 {formula("Parallel efficiency", "<i>E</i>(<i>N</i>) = " + fr("<i>S</i>(<i>N</i>)", "<i>N</i>"))}
 {formula("Gustafson's law (weak scaling)", "<i>S</i><sub>scaled</sub>(<i>N</i>) = <i>N</i> − (1 − <i>P</i>)·(<i>N</i> − 1)",
              "the problem grows with <i>N</i> so that each processor keeps the same amount of work; the serial part stays fixed.")}
@@ -485,6 +503,7 @@ racks crosses the network spine. A <b>job</b> asks for <i>pods</i> × <i>GPUs pe
 (as in Kubernetes). A distributed training job needs <i>all</i> its pods running at once, so it is admitted
 <b>all-or-nothing</b>: this is <b>gang scheduling</b>. Without it, half-started jobs hold GPUs while they wait for their
 siblings, and two such jobs can deadlock each other.</p>
+{diagram(D.topology(), "The topology hierarchy: NVLink domains inside nodes, nodes inside racks, racks joined by the spine, and the speed of four example jobs.")}
 <h3>Placement policies</h3>
 {table(["Policy", "Chooses the node…", "Good for"], [
         ["Best-fit (bin-pack)", "with the fewest GPUs left after placing", "keeping whole nodes free for big jobs"],
@@ -494,6 +513,7 @@ siblings, and two such jobs can deadlock each other.</p>
 <h3>Fragmentation</h3>
 <p>Free GPUs are only useful if a waiting job can use them. When free GPUs are scattered over partly used nodes, a job
 needing a whole node waits although enough GPUs are free in total. The lab measures this directly:</p>
+{diagram(D.fragmentation(), "Same 24 busy GPUs, two placements. Spreading strands every free GPU; best-fit keeps a whole node free for a big job.")}
 {formula("Fragmentation (stranded free GPUs)", "<i>F</i> = " + fr("Σ<sub><i>n</i>: 0 &lt; free<sub><i>n</i></sub> &lt; <i>G</i></sub> free<sub><i>n</i></sub>", "Σ<sub><i>n</i></sub> free<sub><i>n</i></sub>") + " × 100%",
              "free GPUs on partially used nodes divided by all free GPUs. The live KPI only counts it when at least one node's worth of GPUs is free in total "
              "(otherwise nothing big could start anyway). The replay simulator reports the time-integral of the same ratio.")}
@@ -537,6 +557,7 @@ gets both: the head gets a reservation, and later jobs may jump ahead only if th
              "Release running jobs on a scratch copy in order of estimated end until the head fits: that end time is the shadow time. "
              "A candidate that ends before the shadow time always qualifies; a longer one only if it leaves enough GPUs for the head. "
              "The lab checks real placements, not just GPU counts, so fragmentation is respected.")}
+{diagram(D.easy_backfill(), "EASY backfilling on 16 GPUs: the head gets a reservation at the shadow time; B1 may jump ahead, B2 may not.")}
 <h3>Quotas, borrowing and preemption</h3>
 {formula("Admission with quotas (one cohort)", "usage(team) + request ≤ quota(team) &nbsp;&nbsp; or, when borrowing: &nbsp; Σ usage + request ≤ Σ quotas",
              "A borrowed job may be <b>preempted</b> when a team within its own quota needs the GPUs back. Victims are jobs of teams over quota, newest first.")}
@@ -573,6 +594,7 @@ H100 into up to seven isolated instances, each with its own SMs, L2 cache slices
 time-slicing, MIG gives hard isolation: one tenant cannot slow another down.</p>
 {table(["Profile", "Compute slices (of 7)", "Memory slices (of 8)", "Valid start offsets"], [
         ["7g", "7", "8", "0"], ["4g", "4", "4", "0"], ["3g", "3", "4", "0, 4"], ["2g", "2", "2", "0, 2, 4"], ["1g", "1", "1", "0 … 6"]])}
+{diagram(D.mig_layout(), "MIG geometry: the allowed start offsets of each profile, and a valid full layout (4g + 3g).")}
 {formula("An instance fits on a GPU if", "its memory slices [<i>o</i>, <i>o</i> + <i>m</i>) are free at a valid offset <i>o</i> &nbsp; and &nbsp; Σ compute ≤ 7",
              "The packer sorts requests by memory, then compute, largest first, and places each at the first GPU and offset where it fits "
              "(first-fit decreasing). It is a heuristic: optimal for common mixes, not guaranteed optimal for every request.")}
@@ -614,6 +636,7 @@ long-running jobs may use their unused guarantee, or borrow idle GPUs, but must 
              "this <b>starvation guard</b> guarantees that even a job larger than (cluster − headroom) eventually starts.")}
 {formula("Default headroom", "<i>H</i><sub>0</sub> = min( max(2, ⌊<i>G</i>/16⌋), ⌊<i>G</i>/4⌋ )",
              "<i>G</i> = GPUs in the cluster: 4 on 64 GPUs, 2 on 8, 0 on a 1–3 GPU machine. The supervisor then tunes it (Chapter 10).")}
+{diagram(D.budget_bar(), "Budgets at one moment: used GPUs per class, borrowable free GPUs and the interactive headroom.")}
 {example("64-GPU cluster, 10 GPUs free", f"""<p>Defaults: <i>H</i> = {p['reserve'].value:.0f}, shares 0.15/0.35/0.50 → <i>E</i><sub>batch</sub> = 64·0.35 = 22.4.
 Batch uses 20 GPUs: guaranteed remainder ⌊22.4 − 20⌋ = 2, borrowable 10 − {p['reserve'].value:.0f} = {10 - p['reserve'].value:.0f}.
 Budget = min(10, max(2, {10 - p['reserve'].value:.0f})) = <b>{min(10, max(2, 10 - p['reserve'].value)):.0f} GPUs</b>. The other {p['reserve'].value:.0f} stay free
@@ -653,6 +676,7 @@ aging, batch = SRPT with the optimizer, long-running = priority + aging in stric
 {formula("Tiresias 2D-LAS (Gu et al., NSDI 2019)", f"level(<i>j</i>) = 0 if attained &lt; {TIRESIAS_THRESHOLDS[0] / 3600:g} GPU-h; 1 if &lt; {TIRESIAS_THRESHOLDS[1] / 3600:g} GPU-h; else 2 &nbsp;&nbsp; (0 if <i>t</i><sub>wait</sub> ≥ {TIRESIAS_STARVE / 60:g} min)",
              "Attained service = GPU-seconds already received (GPUs × time). Least-attained level first, FIFO inside a level. "
              "Needs <b>no runtime estimates</b>: short jobs finish while still in level 0, long jobs sink to lower levels; starving jobs are promoted.")}
+{diagram(D.tiresias_levels(), "Tiresias: jobs sink through priority levels as they receive service; jobs that waited an hour are promoted.")}
 {formula("Themis finish-time fairness (Mahajan et al., NSDI 2020)", "<i>ρ</i><sub><i>j</i></sub> = " + fr("(<i>t</i><sub>now</sub> − <i>t</i><sub>submit</sub>) + <i>t̂</i><sub>remaining</sub>", "<i>t̂</i><sub>ideal</sub>"),
              "Expected finish time in this shared cluster divided by the runtime alone on a dedicated cluster. The job with the highest <i>ρ</i> (most unfairly treated) goes first.")}
 {example("Themis", "<p>A job estimated at 2 h, submitted 3 h ago, with 1.5 h left: ρ = (3 + 1.5)/2 = <b>2.25</b>. "
@@ -666,6 +690,7 @@ aging, batch = SRPT with the optimizer, long-running = priority + aging in stric
 {formula("Pruning bound (fractional knapsack)", "UB(<i>i</i>, cap) = Σ values of jobs <i>i</i>… in rank order while they fit, plus a fraction of the first that does not",
              "A branch is cut when value-so-far + UB ≤ best found. Inside the search, each pod is assigned best-fit to a node. The search is exact "
              "for the window, but stops after 20,000 expansions (anytime).")}
+{diagram(D.bb_tree(), "The branch-and-bound search for the example below: the bound prunes the whole 'skip J1' branch.")}
 {example("8 free GPUs, queue = jobs of 6, 4 and 4 GPUs (K = 3)", table(["Order weight w", "Value of {6}", "Value of {4, 4}", "Chosen", "GPUs used"], [
         ["1.0 (default)", f"{a1:g}", f"{v1[1]:g} + {v1[2]:g} = {b1:g}", "{6}" if a1 > b1 else "{4, 4}", "6" if a1 > b1 else "8"],
         ["0.2", f"{a2:g}", f"{v2[1]:g} + {v2[2]:g} = {b2:g}", "{6}" if a2 > b2 else "{4, 4}", "6" if a2 > b2 else "8"],
@@ -694,6 +719,7 @@ and class guarantees. Preempted jobs return to the queue and restart from their 
 {formula("Work lost by preempting job j", "lost<sub><i>j</i></sub> = (progress<sub><i>j</i></sub> − ckpt<sub><i>j</i></sub>) × GPUs<sub><i>j</i></sub> &nbsp; GPU-seconds",
              "progress since the last checkpoint is thrown away. Victims are added on a scratch copy until the waiting job fits; "
              "then any victim that turns out not to be needed is put back.")}
+{diagram(D.checkpoint_timeline("preempt"), "What a preemption costs: everything computed since the last checkpoint is redone.")}
 {example("choosing between two victims", "<p>Job A: 8 GPUs, checkpointed 2 min ago → lost = 8 × 120 = 960 GPU-s. "
                                          "Job B: 4 GPUs, checkpointed 25 min ago → 4 × 1500 = 6,000 GPU-s. If either frees enough GPUs, A is preempted: "
                                          "the bigger job is the cheaper victim.</p>")}
@@ -739,6 +765,7 @@ target is missed, relax slowly when it is met, which avoids oscillation. <b>Dead
              "; &nbsp; <i>e</i> &gt; 0: <i>H</i> ← <i>H</i> + min(3, 1 + 2<i>e</i>)·<i>k</i>, &nbsp; <i>t</i><sub>preempt</sub> ← 0.8·<i>t</i><sub>preempt</sub>",
              "<i>k</i> = max(1, GPUs/64) scales steps to the cluster size. If <i>e</i> &lt; −0.3 (well within target): <i>H</i> ← <i>H</i> − 0.5<i>k</i> only if GPUs idle while other work waits; "
              "<i>t</i><sub>preempt</sub> ← 1.1·<i>t</i><sub>preempt</sub> if preemptions exceed half their budget, else drifts toward 60 s. −0.3 ≤ <i>e</i> ≤ 0 is the dead band.")}
+{diagram(D.control_regions(), "Rule 1 as a picture: the headroom step ΔH as a function of the latency error, with the dead band and the cap.")}
 {formula("Rule 2 · Shares follow demand", "<i>D</i><sub><i>c</i></sub> ← 0.7·<i>D</i><sub><i>c</i></sub> + 0.3·<i>d</i><sub><i>c</i></sub>; &nbsp; "
              "<i>s</i><sub><i>c</i></sub> ← 0.95·<i>s</i><sub><i>c</i></sub> + 0.05·max(0.05, " + fr("<i>D</i><sub><i>c</i></sub>", "Σ <i>D</i>") + ") + <i>β</i>/4",
              "<i>d</i><sub><i>c</i></sub> = GPUs running + GPUs queued for class <i>c</i>; <i>β</i> = 0.05 for long-running jobs while they starve, else 0.")}
@@ -753,6 +780,7 @@ target is missed, relax slowly when it is met, which avoids oscillation. <b>Dead
 <i>τ</i>/2, once every <i>M</i> seconds. The wasted fraction is <i>W</i>(<i>τ</i>) ≈ <i>C</i>/<i>τ</i> + <i>τ</i>/(2<i>M</i>).
 Setting d<i>W</i>/d<i>τ</i> = −<i>C</i>/<i>τ</i>² + 1/(2<i>M</i>) = 0 gives <i>τ</i> = √(2<i>CM</i>). Frequent failures → checkpoint
 more often; expensive checkpoints → less often.</p>
+{diagram(D.young_chart(), "Young's trade-off: checkpoint overhead falls with τ, lost work rises; the total is lowest where the two are equal.")}
 {example("Young's interval", f"<p>Long jobs are interrupted twice an hour → <i>M</i> = 1800 s: <i>τ</i> = √(2·30·1800) = <b>{math.sqrt(2 * 30 * 1800):.0f} s</b> "
                                f"({math.sqrt(2 * 30 * 1800) / 60:.1f} min). Once every 2 h: <i>τ</i> = √(2·30·7200) = {young:.0f} s ({young / 60:.1f} min).</p>")}
 {example("an interactive storm", "<p>p95 = 45 s against a 30 s target: <i>e</i> = 0.5, so on a 64-GPU cluster <i>H</i> grows by min(3, 1 + 1) = <b>2 GPUs</b> "
@@ -787,6 +815,7 @@ message and a time per byte.</p>
 {formula("Tree all-reduce", "<i>T</i><sub>tree</sub> = 2·log<sub>2</sub>(<i>p</i>)·<i>α</i> + 2·" + fr("<i>n</i>", "<i>B</i>"),
              "reduce up a binary tree and broadcast down: only log <i>p</i> latency steps, but the full message crosses the busiest link (NCCL pipelines it in chunks).")}
 {formula("All-gather (ring)", "<i>T</i><sub>AG</sub> = (<i>p</i> − 1)·<i>α</i> + " + fr("<i>p</i> − 1", "<i>p</i>") + "·" + fr("<i>n</i>", "<i>B</i>"))}
+{diagram(D.ring_tree(), "Ring and tree all-reduce: the ring has more latency steps but moves the fewest bytes per link; the tree has log p steps.")}
 {chart(n, 0, "All-reduce time vs message size on 64 nodes (α = 6 µs, B = 50 GB/s). Tree wins for small messages, ring for very large ones.")}
 {example("64 nodes, α = 6 µs, B = 50 GB/s", f"<p>64 MB: ring {metric(n, 'Ring AllReduce')}, tree {metric(n, 'Tree AllReduce')}. "
                                             f"1 MB: ring {metric(n1, 'Ring AllReduce')}, tree {metric(n1, 'Tree AllReduce')} — latency dominates. "
@@ -798,6 +827,7 @@ across nodes, one NIC per GPU (rail-optimised).</p>
 {formula("Hierarchical all-reduce", "<i>T</i> = 2" + fr("<i>g</i>−1", "<i>g</i>") + fr("<i>n</i>", "<i>B</i><sub>intra</sub>") + " + 2(<i>g</i>−1)<i>α</i><sub>intra</sub> &nbsp;+&nbsp; 2" +
              fr("<i>N</i>−1", "<i>N</i>") + fr("<i>n</i>/<i>g</i>", "<i>B</i><sub>inter</sub>") + " + 2(<i>N</i>−1)<i>α</i><sub>inter</sub> &nbsp;+&nbsp; [no GPUDirect] 2" + fr("<i>n</i>/<i>g</i>", "<i>B</i><sub>PCIe</sub>"),
              "<i>g</i> = GPUs per node, <i>N</i> = nodes. Without GPUDirect RDMA inter-node data is staged through host memory over PCIe twice.")}
+{diagram(D.hierarchical_allreduce(), "Hierarchical all-reduce over two nodes: NVLink inside each node, one network rail per GPU between nodes.")}
 {formula("Bus bandwidth (NCCL convention)", "busbw = " + fr("<i>n</i>", "<i>T</i>") + " · " + fr("2(<i>p</i> − 1)", "<i>p</i>"),
              "algorithm bandwidth <i>n</i>/<i>T</i> rescaled so it can be compared with the hardware link speed.")}
 {example("10 GB on 16 nodes × 8 GPUs", f"<p>NVLink 4 + InfiniBand NDR: {metric(f, 'AllReduce time')}, bottleneck {metric(f, 'Bottleneck')} "
@@ -830,6 +860,7 @@ minimum and the clock falls linearly.</p>
              "<i>v</i>(<i>c</i>) = (" + fr("<i>c</i> − 70", "700 − 70") + ")<sup>1/3</sup> &nbsp; if <i>c</i> ≥ <i>c</i><sub>knee</sub>; &nbsp;&nbsp; "
              "<i>v</i>(<i>c</i>) = 0.5<sup>1/3</sup>·" + fr("<i>c</i> − 70", "<i>c</i><sub>knee</sub> − 70") + " &nbsp; otherwise",
              f"<i>c</i> = cap in W (H100 SXM: 700 W TDP, 70 W idle), <i>c</i><sub>knee</sub> = 70 + 0.5·(700 − 70) = {knee:.0f} W.")}
+{diagram(D.power_curve_chart(), "Why capping is cheap: above the knee speed falls with the cube root of power (blue far above the dashed power line).")}
 {formula("Energy efficiency including the server", "<i>η</i>(<i>c</i>) = " + fr("989 TFLOPS · <i>v</i>(<i>c</i>)", "<i>c</i> + 150 W") + " &nbsp; TFLOPS/W",
              "150 W = this GPU's share of CPUs, memory, NICs and fans, which a GPU cap does not reduce. Without it the model would always favour the lowest cap.")}
 {chart(p4, 1, "TFLOPS per watt vs cap: the optimum is well below TDP.")}
@@ -846,6 +877,7 @@ minimum and the clock falls linearly.</p>
 {example("fan curves at full power", f"<p>At 700 W: balanced fans → <i>T</i> ≈ {t_bal:.1f} °C (fine); quiet fans → {t_bal + 10:.1f} °C ≥ 87 °C → "
                                      f"<b>throttled</b>, the job runs at 70% speed. Performance fans → {t_bal - 8:.1f} °C, but cooling power rises from 5% to 10% of IT power. "
                                      f"A 400 W cap with quiet fans: {25 + 0.075 * 400 + 10:.1f} °C, no throttling.</p>")}
+{diagram(D.hysteresis_chart(), "A GPU at full load with quiet fans cycles between 87 °C (throttle on) and 82 °C (throttle off); shaded = throttled at 70% speed.")}
 <h3>The cost meter</h3>
 {formula("Facility power and burn rate", "PUE = 1.15 + <i>f</i><sub>fan</sub>; &nbsp; <i>P</i><sub>facility</sub> = <i>P</i><sub>IT</sub>·PUE; &nbsp; "
              f"$/h = GPUs<sub>powered</sub> · ${cm.gpu_price_hr:.2f} + <i>P</i><sub>facility</sub>[kW] · ${cm.energy_price:.2f}",
@@ -874,6 +906,7 @@ network; a local NVMe cache on each node serves repeated reads much faster.</p>
              "Defaults: NVMe 28 GB/s, network 12.5 GB/s per node.")}
 {formula("GPU feed rate", "<i>φ</i> = min(1, " + fr("<i>B</i><sub>eff</sub>", "GPUs × demand per GPU") + ")",
              "Jobs on a node run at <i>φ</i> × their normal speed. Live demand per GPU: batch 1.0, long 0.5, interactive 0.05 GB/s.")}
+{diagram(D.io_time_bars(), "The harmonic mix made visible: time to read 1 GB is dominated by the bytes that miss the cache.")}
 {chart(io2, 0, "Feed rate vs cache hit ratio for 8 GPUs that each read 2 GB/s.")}
 {example("8 GPUs", f"<p>At 0.6 GB/s each (4.8 GB/s per node) and 80% hits: <i>B</i><sub>eff</sub> = {metric(io, 'Effective read bandwidth')}, feed rate "
                    f"{metric(io, 'GPU feed rate')}. At 2 GB/s each (16 GB/s) and 50% hits: <i>B</i><sub>eff</sub> = {metric(io2, 'Effective read bandwidth')}, "
@@ -902,6 +935,7 @@ as little work as possible per failure and recovering fast.</p>
              "once per MTBF <i>M</i>. <i>C</i><sub>write</sub>/2 applies only to async checkpoints.")}
 {formula("Mean time to recovery", "MTTR = <i>t</i><sub>restart</sub> + " + fr("<i>S</i>", "<i>B</i><sub>storage</sub>") + " + " + fr("<i>τ</i>", "2"),
              "restart the job, reload the checkpoint, redo the lost half interval.")}
+{diagram(D.checkpoint_timeline("fail"), "Anatomy of a failure: restart, reload the checkpoint, redo the lost half interval — together the MTTR.")}
 {chart(a, 0, "Wasted GPU time vs checkpoint interval (70B model, MTBF 8 h). Async checkpoints shift the whole curve down and the optimum left.")}
 {example("70B model, 16 B/param, 50 GB/s storage, 200 GB/s staging, τ = 30 min, MTBF 8 h",
              f"<p>Checkpoint {metric(a, 'Checkpoint size')}. Stall: sync {metric(s, 'Training stall per checkpoint')}, async {metric(a, 'Training stall per checkpoint')}. "
@@ -916,6 +950,7 @@ a least-squares line to each GPU's recent counts and forecasts when the count re
 {formula("Linear trend and time to failure", "<i>b</i> = " + fr("Σ(<i>t</i><sub><i>i</i></sub> − <i>t̄</i>)(<i>y</i><sub><i>i</i></sub> − <i>ȳ</i>)", "Σ(<i>t</i><sub><i>i</i></sub> − <i>t̄</i>)²") +
              " &nbsp;&nbsp; <i>t</i><sub>fail</sub> = " + fr(f"{BE.ECC_UNCORRECTABLE_AT:.0f} − <i>y</i><sub>last</sub>", "<i>b</i>"),
              "<i>y</i> = correctable ECC count at time <i>t</i>; <i>b</i> = errors per second. A positive slope with a short forecast raises an alert: drain the node before the GPU fails.")}
+{diagram(D.ecc_chart(), "Predictive maintenance: a least-squares line through noisy ECC counts, extrapolated to the failure threshold.")}
 {example("ECC forecast", "<p>Counts of 400, 700 and 1,000 at 0, 1 and 2 h: <i>b</i> = 300 errors/h, so the threshold of 2,000 is reached in "
                          "(2000 − 1000)/300 = <b>3.3 h</b>. Draining now loses one graceful checkpoint instead of an unplanned crash.</p>")}
 <h3>Chaos engineering and canary rollouts</h3>
@@ -924,6 +959,7 @@ system recovers. A <b>canary rollout</b> upgrades the GPU driver in waves of {',
 each followed by a {cr.soak / 60:.0f}-minute soak.</p>
 {formula("Canary rollback rule", "roll back ⇔ <i>v̄</i><sub>upgraded</sub> &lt; 0.95 · <i>v̄</i><sub>baseline</sub> &nbsp; or &nbsp; ≥ 2 faults on upgraded nodes during the soak",
              "<i>v̄</i> = mean benchmark TFLOPS over healthy GPUs. A rollback restores the old driver on every upgraded node.")}
+{diagram(D.canary_chart(), "Canary rollout: each wave is soaked before the next; a regression detected after wave 2 rolls every node back.")}
 {fig("images/live_faults.png", "Fault injection and recovery in the desktop live tab.", width="80%")}
 {tryit("<b>Build 08</b>: checkpoint MTTR model and the sync/async switch on the live cluster. <b>Build 09</b>: predictive maintenance. "
            "<b>Build 11</b>: chaos. <b>Build 12</b>: start a canary rollout of a bad driver and watch it roll back.")}
@@ -950,6 +986,7 @@ def ch15() -> str:
              "$/GPU-hour, updated every tick Δ<i>t</i> (seconds). Multiplicative noise keeps the price positive; the pull toward $3 keeps it from drifting away.")}
 {formula("Burst rule", f"job waited ≥ {cb.threshold_wait:.0f} s ∧ cloud GPUs + job GPUs ≤ {cb.max_gpus} ⇒ run it in the cloud (after {cb.egress_s:.0f} s of data transfer)",
              "Longest-waiting jobs burst first. The cost is GPUs × spot price for the job's duration, so bursting is worth it when waiting costs more than renting.")}
+{diagram(D.spot_chart(), "Four hours of the simulated spot price: multiplicative noise with a pull toward $3.")}
 <h3>Total cost of ownership</h3>
 {formula("Monthly cost and value", "<i>P</i><sub>kW</sub> = " + fr("GPUs · W · (1 + <i>o</i>) · PUE", "1000") + "; &nbsp; cost<sub>month</sub> = <i>P</i><sub>kW</sub> · 730 h · $<sub>kWh</sub> · (0.4 + 0.6<i>u</i>) + " + fr("capex · opex%", "12") +
              "; &nbsp; value<sub>month</sub> = GPUs · 730 · <i>u</i> · <i>v</i>",
@@ -985,9 +1022,11 @@ three ways of splitting the work over DP × TP × PP GPUs:</p>
         ["Data parallel (DP)", "the batch: every replica sees different data", "gradient all-reduce once per step", "across nodes"],
         ["Tensor parallel (TP)", "each layer's matrices across GPUs", "all-reduce of activations in every layer", "inside one NVLink domain (TP ≤ 8)"],
         ["Pipeline parallel (PP)", "layers into stages", "activations between neighbouring stages", "across nodes, point-to-point"]])}
+{diagram(D.parallel3d(), "3D parallelism: TP inside each node, PP across stages, DP across replicas, and the traffic each one creates.")}
 {formula("Memory per GPU", "<i>M</i> = " + fr("2<i>P</i>", "TP·PP·[DP]<sub>Z3</sub>") + " + " + fr("2<i>P</i>", "TP·PP·[DP]<sub>Z2</sub>") + " + " + fr("12<i>P</i>", "TP·PP·[DP]<sub>Z1</sub>") + " + <i>A</i>",
              "weights (bf16) + gradients (bf16) + optimizer state (fp32 master weights and two Adam moments). [DP]<sub>Z<i>k</i></sub> = DP if ZeRO stage ≥ <i>k</i>, else 1: "
              "ZeRO-1 shards optimizer state, ZeRO-2 also gradients, ZeRO-3 also weights across data-parallel replicas.")}
+{diagram(D.zero_bars(), "Memory per GPU by ZeRO stage for the 70B example: ZeRO-1 is the first configuration that fits in 80 GB.")}
 {formula("Activation memory (Korthikanti et al., 2022)", "<i>A</i><sub>layer</sub> = " + fr("<i>s</i>·<i>b</i>·<i>h</i>·(34 + 5<i>a</i><i>s</i>/<i>h</i>)", "TP") + " bytes; &nbsp; <i>A</i> = <i>A</i><sub>layer</sub> · " + fr("<i>L</i>", "PP") + " · min(<i>m</i>, PP)",
              "<i>s</i> = sequence length, <i>b</i> = micro-batch, <i>h</i> = hidden size, <i>a</i> = attention heads, <i>L</i> = layers. With full recomputation only 2<i>sbh</i> per layer is kept. "
              "In 1F1B a stage holds at most PP micro-batches in flight.")}
@@ -1027,10 +1066,12 @@ def ch17() -> str:
 <p>Serving an LLM request has two phases. <b>Prefill</b> processes the whole prompt in parallel (compute-bound) and produces the
 first token. <b>Decode</b> generates one token at a time; each step reads all weights plus every request's <b>KV cache</b>
 (the attention keys and values of all previous tokens), so it is memory-bound.</p>
+{diagram(D.request_timeline(), "The life of one LLM request: queueing and prefill decide TTFT; each decode step decides TPOT.")}
 {formula("Prefill time", "<i>t</i><sub>prefill</sub> = " + fr("2 · <i>P</i> · prompt tokens", "TP · peak · 0.6"))}
 {formula("Decode step time", "<i>t</i><sub>step</sub>(<i>b</i>) = max( " + fr("2<i>P</i> + <i>b</i> · ctx · kv", "TP · <i>B</i><sub>HBM</sub>") + ", &nbsp; " + fr("2<i>P</i> · <i>b</i>", "TP · peak · 0.5") + " )",
              "<i>b</i> = requests in the batch, ctx = average context length (prompt + half the output), kv = KV-cache bytes per token (320 KB for a 70B model with GQA). "
              "Memory term: weights + KV read; compute term: 2<i>P</i> FLOPs per token.")}
+{diagram(D.decode_chart(), "Why batching decode is nearly free: the weight read dominates until the batch is large; then KV reads and compute take over.")}
 {formula("Batch size from Little's law (continuous batching)", "<i>b</i> = " + fr("<i>λ</i>", "decode replicas") + " · output tokens · TPOT",
              "requests in decode = arrival rate × time each spends decoding. Solved as a fixed point because TPOT itself grows with <i>b</i>; capped at max batch.")}
 {formula("Time to first token", "TTFT = <i>t</i><sub>prefill</sub> · (1 + " + fr("<i>ρ</i><sub>p</sub>", "1 − <i>ρ</i><sub>p</sub>") + ") [+ KV transfer], &nbsp; <i>ρ</i><sub>p</sub> = " + fr("<i>λ</i> · <i>t</i><sub>prefill</sub>", "prefill replicas"),
@@ -1065,6 +1106,7 @@ warp slots; whichever runs out first limits how many blocks fit.</p>
 {formula("Occupancy", "occ = " + fr("blocks · <i>w</i>", "64"))}
 {formula("Coalescing efficiency", "eff = " + fr("32 · elem bytes", "32 B × sectors") + ", &nbsp; sectors = |{ ⌊<i>i</i> · stride · elem / 32⌋ : <i>i</i> = 0…31 }|",
              "A warp's 32 loads are served in 32-byte sectors. Consecutive 4-byte loads (stride 1) need 4 sectors: 100%. Stride 2 needs 8 sectors: 50%.")}
+{diagram(D.occupancy_grid(), "Left: the 64 warp slots of one SM filled by 4 blocks of 8 warps. Right: stride-1 vs stride-2 loads and the 32-byte sectors they touch.")}
 {example("256 threads/block, 64 registers, 16 KB shared memory on H100", f"<p>8 warps per block; limits: {o['metrics'][1]['sub']}. Occupancy <b>{metric(o, 'Occupancy')}</b>, "
                                                                          f"limited by {metric(o, 'Limiter')}. With 128 registers and stride-2 access: occupancy {metric(o2, 'Occupancy')}, "
                                                                          f"coalescing {metric(o2, 'Coalescing efficiency')}.</p>")}
@@ -1090,6 +1132,7 @@ the <b>reward</b> model scores them, a frozen <b>reference</b> model keeps the a
              "<i>t</i><sub>train</sub> = " + fr("6(<i>P</i><sub>actor</sub> + <i>P</i><sub>critic</sub>) · <i>T</i>", "<i>G</i><sub>train</sub> · peak"),
              "Generation is decode on TP = 8 replicas; <i>b</i> = sequences per replica, capped by KV-cache memory; rounds = ⌈prompts/(replicas · <i>b</i>)⌉. "
              "<i>T</i> = prompts × generated tokens. Peak = 45% MFU, <i>B</i> = 70% of HBM bandwidth.")}
+{diagram(D.rlhf_flow(), "RLHF with PPO: generate with the actor, score with three models, update actor and critic, sync the weights back.")}
 {chart(r, 0, "One PPO step for four 70B models on 256 GPUs, half of them generating.")}
 {example("four 70B models, 256 GPUs, 1,024 prompts × 1,024 tokens", f"<p>Step time {metric(r, 'Step time')}; bottleneck: {metric(r, 'Bottleneck')}; "
                                                                     f"best share of GPUs for generation: {metric(r, 'Best generation share')}. Balancing the two pools is a scheduling problem: "
@@ -1101,6 +1144,7 @@ about the same as generating one.</p>
 {formula("Speedup (Leviathan et al., 2023)", "<i>S</i> = " + fr("1 − <i>α</i><sup><i>k</i>+1</sup>", "(1 − <i>α</i>)(<i>k</i>·<i>c</i> + 1)") +
              " &nbsp;&nbsp; tokens per target pass = " + fr("1 − <i>α</i><sup><i>k</i>+1</sup>", "1 − <i>α</i>"),
              "<i>α</i> = probability a draft token is accepted, <i>k</i> = draft length, <i>c</i> = cost of a draft step relative to a target step.")}
+{diagram(D.speculative(), "Speculative decoding: the target verifies four draft tokens in one pass and keeps the accepted prefix plus one token of its own.")}
 {chart(s, 0, "Speedup vs draft length for several acceptance rates (c = 0.05).")}
 {example("α = 0.7, k = 4, c = 0.05", f"<p>Tokens per target pass {metric(s, 'Tokens per target pass')}, speedup <b>{metric(s, 'Speedup')}</b>; "
                                      f"best <i>k</i> = {metric(s, 'Best k')} ({s['metrics'][2]['sub']}). Longer drafts stop paying off because later tokens are rarely accepted.</p>")}
@@ -1122,6 +1166,7 @@ budget <i>ε</i> (smaller = more private) bounds how much any single example can
 {formula("Noise needed (order-of-magnitude bound after Abadi et al., 2016)", "<i>σ</i> ≈ " + fr("2 · <i>q</i> · " + sq("<i>T</i> · ln(1/<i>δ</i>)"), "<i>ε</i>"),
              "<i>q</i> = sampling rate (batch/dataset), <i>T</i> = training steps, <i>δ</i> = failure probability (e.g. 10⁻⁵). For real guarantees use a privacy accountant (e.g. Opacus RDP).")}
 {example("ε = 3, δ = 10⁻⁵, q = 0.01, T = 10,000", f"<p><i>σ</i> = {metric(d, 'Noise multiplier σ')}. Halving <i>ε</i> doubles the noise; more steps need more noise (√<i>T</i>).</p>")}
+{diagram(D.dp_sgd(), "DP-SGD: clip every example's gradient, sum, add Gaussian noise, then take the optimizer step.")}
 <h3>Geo-replication and disaster recovery</h3>
 {formula("Recovery point and time objectives", "RPO = 0 (synchronous) or replication lag (asynchronous); &nbsp; RTO = <i>t</i><sub>detect</sub> + <i>t</i><sub>failover</sub>; &nbsp; "
              "full capacity = RTO + (1 − warm) · <i>t</i><sub>scale-up</sub>",
@@ -1165,6 +1210,7 @@ without signals:</p>
         ["exit 0", "job", "finished"],
         ["exit 3", "job", "stopped on request; resumes from its checkpoint later"],
         ["other exit code", "job", "failure: requeued from the checkpoint, killed after 3 failures"]])}
+{diagram(D.job_protocol(), "The job protocol as a sequence diagram: environment variables in, progress.json out, control requests and exit codes.")}
 {formula("Progress seen by the scheduler", "progress<sub>job</sub> = min<sub>pods</sub> progress<sub>pod</sub> × work; &nbsp; ckpt<sub>job</sub> = min<sub>pods</sub> ckpt<sub>pod</sub> × work",
              "A gang job is only as far along as its slowest pod, the same rule as for stragglers (Chapter 4).")}
 <p><code>examples/job_template.py</code> implements the protocol in about 60 lines; put your training step where it says
@@ -1299,7 +1345,7 @@ def build() -> str:
     EXERCISES.clear()
     chapters, titles = [], []
     for i, fn in enumerate(CHAPTERS, 1):
-        CH["n"] = i
+        CH["n"], CH["fig"] = i, 0
         html_ = fn()
         chapters.append(html_)
         titles.append(html_.split('<h2 class="ch">', 1)[1].split("</h2>", 1)[0])
