@@ -1,0 +1,64 @@
+{
+  "_level": 18,
+  "_difficulty": "very hard",
+  "_challenge": "405B fine-tune, 70B serving, 8B jobs on 8 H200 nodes",
+  "cluster": {
+    "nodes": 8,
+    "gpus_per_node": 8,
+    "gpu": "H200-141GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "serve-70b",
+      "kind": "inference",
+      "params_b": 70,
+      "precision": "fp8",
+      "qps": 10,
+      "output_tokens": 500
+    },
+    {
+      "name": "llama-405b",
+      "kind": "training",
+      "params_b": 405,
+      "tokens_b": 0.05,
+      "method": "lora",
+      "deadline_h": 24,
+      "priority": 3
+    },
+    {
+      "name": "llama-70b-full",
+      "kind": "training",
+      "params_b": 70,
+      "tokens_b": 0.4,
+      "deadline_h": 36,
+      "priority": 2
+    },
+    {
+      "name": "code-8b",
+      "kind": "training",
+      "params_b": 8,
+      "tokens_b": 2,
+      "deadline_h": 12
+    },
+    {
+      "name": "sweep",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 24,
+      "deadline_h": 10
+    },
+    {
+      "name": "redteam",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 3,
+      "count": 2,
+      "submit_h": 6,
+      "deadline_h": 14
+    }
+  ]
+}

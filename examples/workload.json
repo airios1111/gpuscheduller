@@ -1,0 +1,25 @@
+{
+  "cluster": {
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 2,
+    "price_per_gpu_hour": 2.5
+  },
+  "objective": "deadlines",
+  "workloads": [
+    {"name": "chat-api", "kind": "inference", "params_b": 8, "precision": "fp8",
+     "qps": 40, "output_tokens": 300, "team": "product"},
+    {"name": "llama-70b-sft", "kind": "training", "params_b": 70, "tokens_b": 0.4,
+     "deadline_h": 30, "priority": 3, "team": "nlp"},
+    {"name": "code-8b-lora", "kind": "training", "params_b": 8, "tokens_b": 2, "method": "lora",
+     "deadline_h": 12, "priority": 2, "team": "nlp"},
+    {"name": "vision-pretrain", "kind": "training", "gpu_hours": 320, "min_gpus": 8,
+     "parallel_fraction": 0.995, "team": "vision"},
+    {"name": "hparam-sweep", "kind": "batch", "gpus": 1, "hours": 3, "count": 12,
+     "deadline_h": 10, "team": "research"},
+    {"name": "eval-suite", "kind": "batch", "gpus": 4, "hours": 1.5, "count": 2,
+     "submit_h": 6, "deadline_h": 9, "priority": 2, "team": "nlp"}
+  ]
+}

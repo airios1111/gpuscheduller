@@ -1,0 +1,45 @@
+{
+  "_level": 8,
+  "_difficulty": "medium",
+  "_challenge": "two whole-cluster gang jobs with short jobs to slot into gaps",
+  "cluster": {
+    "nodes": 2,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "objective": "jct",
+  "workloads": [
+    {
+      "name": "gang-a",
+      "kind": "batch",
+      "gpus": 16,
+      "hours": 4,
+      "count": 1
+    },
+    {
+      "name": "short",
+      "kind": "batch",
+      "gpus": 2,
+      "hours": 1,
+      "count": 6
+    },
+    {
+      "name": "gang-b",
+      "kind": "batch",
+      "gpus": 16,
+      "hours": 4,
+      "count": 1,
+      "submit_h": 0.5
+    },
+    {
+      "name": "long",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 9,
+      "count": 1
+    }
+  ]
+}

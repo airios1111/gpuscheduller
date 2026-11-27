@@ -1,0 +1,49 @@
+{
+  "_level": 9,
+  "_difficulty": "medium",
+  "_challenge": "jobs arrive over the day with deadlines relative to arrival",
+  "cluster": {
+    "nodes": 2,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "nightly",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 3,
+      "count": 1,
+      "submit_h": 0,
+      "deadline_h": 4
+    },
+    {
+      "name": "ft",
+      "kind": "training",
+      "gpu_hours": 40,
+      "submit_h": 1,
+      "deadline_h": 8
+    },
+    {
+      "name": "hotfix",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 1,
+      "count": 1,
+      "submit_h": 2,
+      "deadline_h": 3.5,
+      "priority": 5
+    },
+    {
+      "name": "sweep",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 8,
+      "submit_h": 3
+    }
+  ]
+}

@@ -1,0 +1,168 @@
+{
+  "_level": 16,
+  "_difficulty": "very hard",
+  "_challenge": "16 mixed workloads, tight deadlines, arrivals spread out",
+  "cluster": {
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 2,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "w00",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 2,
+      "count": 1,
+      "team": "vision",
+      "submit_h": 2.2,
+      "priority": 2
+    },
+    {
+      "name": "w01",
+      "kind": "batch",
+      "gpus": 2,
+      "hours": 1,
+      "count": 6,
+      "team": "nlp",
+      "submit_h": 2.9
+    },
+    {
+      "name": "w02",
+      "kind": "batch",
+      "gpus": 2,
+      "hours": 0.5,
+      "count": 4,
+      "team": "nlp",
+      "submit_h": 0
+    },
+    {
+      "name": "w03",
+      "kind": "training",
+      "params_b": 13,
+      "tokens_b": 0.5,
+      "method": "lora",
+      "team": "rl",
+      "submit_h": 0
+    },
+    {
+      "name": "w04",
+      "kind": "batch",
+      "gpus": 2,
+      "hours": 2,
+      "count": 8,
+      "team": "nlp",
+      "submit_h": 0
+    },
+    {
+      "name": "w05",
+      "kind": "training",
+      "params_b": 3,
+      "tokens_b": 1,
+      "method": "lora",
+      "team": "vision",
+      "submit_h": 5.0
+    },
+    {
+      "name": "w06",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 5,
+      "team": "nlp",
+      "submit_h": 0
+    },
+    {
+      "name": "w07",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 1,
+      "count": 1,
+      "team": "vision",
+      "submit_h": 4.4,
+      "priority": 2
+    },
+    {
+      "name": "w08",
+      "kind": "training",
+      "gpu_hours": 16,
+      "parallel_fraction": 0.995,
+      "team": "nlp",
+      "submit_h": 8.3,
+      "max_gpus": 8,
+      "deadline_h": 27.7,
+      "priority": 2
+    },
+    {
+      "name": "w09",
+      "kind": "training",
+      "gpu_hours": 200,
+      "parallel_fraction": 0.995,
+      "team": "nlp",
+      "submit_h": 0,
+      "max_gpus": 8,
+      "deadline_h": 19.9,
+      "priority": 2
+    },
+    {
+      "name": "w10",
+      "kind": "training",
+      "gpu_hours": 16,
+      "parallel_fraction": 0.98,
+      "team": "vision",
+      "submit_h": 0,
+      "max_gpus": 32,
+      "deadline_h": 13.1,
+      "priority": 1
+    },
+    {
+      "name": "w11",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 0.5,
+      "count": 8,
+      "team": "vision",
+      "submit_h": 0
+    },
+    {
+      "name": "w12",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 1,
+      "count": 2,
+      "team": "rl",
+      "submit_h": 0
+    },
+    {
+      "name": "w13",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 1,
+      "count": 6,
+      "team": "nlp",
+      "submit_h": 0
+    },
+    {
+      "name": "w14",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 2,
+      "count": 1,
+      "team": "nlp",
+      "submit_h": 8.5,
+      "priority": 2
+    },
+    {
+      "name": "w15",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 2,
+      "count": 10,
+      "team": "nlp",
+      "submit_h": 0
+    }
+  ]
+}

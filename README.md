@@ -24,7 +24,8 @@ python main.py --web                       # web dashboard on a simulated cluste
 python main.py --web --backend dry-run     # real job processes, simulated GPU telemetry
 python main.py --web --backend local       # this machine's NVIDIA GPUs
 python main.py                             # desktop app (tutorial, replay simulator, live control)
-python -m unittest discover tests          # 57 tests
+python main.py --plan examples/workload.json   # describe workloads; get a sized, optimised, verified allocation
+python -m unittest discover tests          # 119 tests
 ```
 
 ## The agent hierarchy
@@ -82,6 +83,9 @@ python main.py --help
 | [docs/web-dashboard.md](docs/web-dashboard.md) | the web dashboard: layout, colour code, all 15 builds, 8 step-by-step examples, HTTP API, what is modelled |
 | [docs/diagrams.md](docs/diagrams.md) | every diagram: agent hierarchy, feedback loop, job lifecycle, preemption, system architecture, real-backend sequence, request flow, canary, checkpoint timeline, storyboard map |
 | [examples/cuda_colab.ipynb](examples/cuda_colab.ipynb) | **Try CUDA and the scheduler on a free cloud GPU** (Google Colab): compile and run the Appendix F program, CUDA experiments, the GPU commands, and the node daemon + demo job on a real NVIDIA GPU |
+| [docs/expert-exam.pdf](docs/expert-exam.pdf) | **Expert problem set**: 12 hard problems (queueing, backfilling, DRF, checkpointing at scale, all-reduce, LLM serving and training memory, pipelines, speculative decoding, power, MIG, LAS) for testing an expert; worked solutions in Appendix H of the study book |
+| [docs/workload-planner.md](docs/workload-planner.md) | **Workload planner**: describe training, inference and batch workloads (model size, tokens, QPS, deadlines, priorities); the planner sizes them (memory floor, scaling), searches shapes, order and placement against an objective, verifies the result, and right-sizes the cluster. Includes a 20-level easy→very-hard suite (`python -m gpusched.planner_suite`) |
+| [docs/verification.md](docs/verification.md) | **Allocation verification**: 22 correctness rules checked independently on every simulator run and every live decision, a workload × policy test matrix, and mutation tests proving the checker catches errors (`python -m gpusched.verify`) |
 | [docs/gpu-cli-refresher.md](docs/gpu-cli-refresher.md) | **GPU command-line refresher**: `nvidia-smi` (inspect, watch, query, power, MIG, errors), `CUDA_VISIBLE_DEVICES`, topology, Docker/Slurm/Kubernetes, profilers, and this project's own commands (also Appendix E of the study book) |
 | [docs/gpu-setup-guide.md](docs/gpu-setup-guide.md) | **Connecting to real GPUs, step by step**: dry-run rehearsal, one machine, several servers, your own training script ([template](examples/job_template.py)), running as a service, troubleshooting |
 | [docs/real-backend.md](docs/real-backend.md) | running on real NVIDIA GPUs: dry-run, local, multi-node daemons, job protocol, security |
@@ -98,6 +102,8 @@ The desktop app's **Tutorial** tab has 18 lessons, and the web dashboard has a 1
 main.py                    entry point (desktop GUI; --web, --live, --bench, --cli)
 gpusched/
   model.py placement.py simulator.py workloads.py mig.py   replay simulator
+  planner.py               workload descriptions -> sizing -> optimised, verified allocation
+  planner_suite.py         20 graded workload levels and their scorecard
   live/
     jobs.py                live jobs, workload classes, arrival generator
     backend.py             Backend interface + SimBackend (simulated GPUs, power, thermal, I/O, ECC)

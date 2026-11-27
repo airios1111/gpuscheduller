@@ -1,0 +1,308 @@
+{
+  "_level": 19,
+  "_difficulty": "very hard",
+  "_challenge": "16 NVLink-quad nodes in 4 racks, 30 workloads, 4 teams",
+  "cluster": {
+    "nodes": 16,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "quads",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "quotas": {
+    "a": 40,
+    "b": 32,
+    "c": 32,
+    "d": 24
+  },
+  "workloads": [
+    {
+      "name": "w00",
+      "kind": "training",
+      "gpu_hours": 200,
+      "parallel_fraction": 0.995,
+      "team": "a",
+      "submit_h": 0,
+      "max_gpus": 32,
+      "deadline_h": 23.9,
+      "priority": 1
+    },
+    {
+      "name": "w01",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 6,
+      "team": "c",
+      "submit_h": 0
+    },
+    {
+      "name": "w02",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 0.5,
+      "count": 10,
+      "team": "b",
+      "submit_h": 0
+    },
+    {
+      "name": "w03",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 1,
+      "count": 1,
+      "team": "a",
+      "submit_h": 0,
+      "priority": 1
+    },
+    {
+      "name": "w04",
+      "kind": "training",
+      "gpu_hours": 200,
+      "parallel_fraction": 0.995,
+      "team": "d",
+      "submit_h": 0,
+      "max_gpus": 32,
+      "deadline_h": 22.5,
+      "priority": 1
+    },
+    {
+      "name": "w05",
+      "kind": "training",
+      "params_b": 1,
+      "tokens_b": 0.2,
+      "method": "lora",
+      "team": "d",
+      "submit_h": 6.5,
+      "deadline_h": 36.5
+    },
+    {
+      "name": "w06",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 3,
+      "count": 9,
+      "team": "d",
+      "submit_h": 8.5
+    },
+    {
+      "name": "w07",
+      "kind": "training",
+      "gpu_hours": 200,
+      "parallel_fraction": 0.995,
+      "team": "d",
+      "submit_h": 0,
+      "max_gpus": 64
+    },
+    {
+      "name": "w08",
+      "kind": "training",
+      "params_b": 13,
+      "tokens_b": 0.5,
+      "method": "full",
+      "team": "a",
+      "submit_h": 0.3
+    },
+    {
+      "name": "w09",
+      "kind": "training",
+      "gpu_hours": 96,
+      "parallel_fraction": 0.999,
+      "team": "b",
+      "submit_h": 5.4,
+      "max_gpus": 16,
+      "deadline_h": 24.9,
+      "priority": 3
+    },
+    {
+      "name": "w10",
+      "kind": "training",
+      "params_b": 13,
+      "tokens_b": 0.2,
+      "method": "lora",
+      "team": "a",
+      "submit_h": 8.2,
+      "deadline_h": 38.2
+    },
+    {
+      "name": "w11",
+      "kind": "training",
+      "gpu_hours": 16,
+      "parallel_fraction": 0.98,
+      "team": "a",
+      "submit_h": 7.8,
+      "max_gpus": 16,
+      "deadline_h": 27.1,
+      "priority": 2
+    },
+    {
+      "name": "w12",
+      "kind": "training",
+      "params_b": 1,
+      "tokens_b": 0.5,
+      "method": "lora",
+      "team": "b",
+      "submit_h": 0
+    },
+    {
+      "name": "w13",
+      "kind": "batch",
+      "gpus": 2,
+      "hours": 0.5,
+      "count": 10,
+      "team": "d",
+      "submit_h": 0
+    },
+    {
+      "name": "w14",
+      "kind": "training",
+      "gpu_hours": 16,
+      "parallel_fraction": 0.98,
+      "team": "c",
+      "submit_h": 6.1,
+      "max_gpus": 32
+    },
+    {
+      "name": "w15",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 10,
+      "team": "b",
+      "submit_h": 5.6
+    },
+    {
+      "name": "w16",
+      "kind": "training",
+      "params_b": 8,
+      "tokens_b": 1,
+      "method": "lora",
+      "team": "c",
+      "submit_h": 0
+    },
+    {
+      "name": "w17",
+      "kind": "training",
+      "params_b": 3,
+      "tokens_b": 0.2,
+      "method": "full",
+      "team": "a",
+      "submit_h": 0,
+      "deadline_h": 30
+    },
+    {
+      "name": "w18",
+      "kind": "training",
+      "params_b": 13,
+      "tokens_b": 1,
+      "method": "lora",
+      "team": "a",
+      "submit_h": 5.6,
+      "deadline_h": 35.6
+    },
+    {
+      "name": "w19",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 3,
+      "count": 8,
+      "team": "c",
+      "submit_h": 0
+    },
+    {
+      "name": "w20",
+      "kind": "training",
+      "gpu_hours": 200,
+      "parallel_fraction": 0.999,
+      "team": "c",
+      "submit_h": 5.2,
+      "max_gpus": 32,
+      "deadline_h": 24.1,
+      "priority": 1
+    },
+    {
+      "name": "w21",
+      "kind": "training",
+      "params_b": 13,
+      "tokens_b": 1,
+      "method": "lora",
+      "team": "d",
+      "submit_h": 2.0
+    },
+    {
+      "name": "w22",
+      "kind": "training",
+      "gpu_hours": 200,
+      "parallel_fraction": 0.98,
+      "team": "a",
+      "submit_h": 0,
+      "max_gpus": 16
+    },
+    {
+      "name": "w23",
+      "kind": "batch",
+      "gpus": 2,
+      "hours": 0.5,
+      "count": 9,
+      "team": "a",
+      "submit_h": 1.8
+    },
+    {
+      "name": "w24",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 3,
+      "team": "d",
+      "submit_h": 4.9
+    },
+    {
+      "name": "w25",
+      "kind": "training",
+      "gpu_hours": 48,
+      "parallel_fraction": 0.999,
+      "team": "c",
+      "submit_h": 5.5,
+      "max_gpus": 64
+    },
+    {
+      "name": "w26",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 3,
+      "count": 4,
+      "team": "d",
+      "submit_h": 2.3
+    },
+    {
+      "name": "w27",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 1,
+      "count": 1,
+      "team": "c",
+      "submit_h": 11.3,
+      "priority": 2
+    },
+    {
+      "name": "w28",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 0.5,
+      "count": 8,
+      "team": "b",
+      "submit_h": 0
+    },
+    {
+      "name": "w29",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 1,
+      "count": 1,
+      "team": "b",
+      "submit_h": 0,
+      "priority": 2
+    }
+  ]
+}

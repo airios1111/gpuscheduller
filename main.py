@@ -8,6 +8,8 @@
                                         headless benchmark of allocation configs
     python main.py --web [--backend sim|dry-run|local|remote]
                                         web dashboard (storyboard modules, live cluster)
+    python main.py --plan workload.json [--objective deadlines|makespan|jct|cost] [--right-size]
+                                        size, allocate and optimise a described workload
 """
 from __future__ import annotations
 
@@ -59,6 +61,11 @@ def parse_args(argv=None):
     web.add_argument("--dry-run-gpus", type=int, default=4, help="GPUs to simulate with --backend dry-run")
     web.add_argument("--allow-commands", action="store_true",
                      help="let the dashboard submit jobs with custom commands (real backends)")
+    plan = p.add_argument_group("workload planner (docs/workload-planner.md)")
+    plan.add_argument("--plan", metavar="SPEC", help="plan a workload description (JSON)")
+    from gpusched.planner import add_arguments
+
+    add_arguments(plan, positional=False)
     return p.parse_args(argv)
 
 
@@ -160,6 +167,10 @@ def main(argv=None) -> int:
         for name, sc in SCENARIOS.items():
             print(f"- {name}\n    {sc.description}\n")
         return 0
+    if args.plan:
+        from gpusched.planner import run as run_plan
+
+        return run_plan(args.plan, args)
     if args.cli:
         return run_cli(args)
     if args.bench:

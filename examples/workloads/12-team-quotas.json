@@ -1,0 +1,53 @@
+{
+  "_level": 12,
+  "_difficulty": "hard",
+  "_challenge": "three teams with quotas and borrowing, competing training and sweeps",
+  "cluster": {
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "quotas": {
+    "nlp": 16,
+    "vision": 8,
+    "research": 8
+  },
+  "workloads": [
+    {
+      "name": "nlp-ft",
+      "kind": "training",
+      "gpu_hours": 96,
+      "team": "nlp",
+      "deadline_h": 10,
+      "priority": 2
+    },
+    {
+      "name": "vit",
+      "kind": "training",
+      "gpu_hours": 64,
+      "team": "vision",
+      "deadline_h": 14
+    },
+    {
+      "name": "rs-sweep",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 2,
+      "count": 16,
+      "team": "research",
+      "deadline_h": 6
+    },
+    {
+      "name": "nlp-eval",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 1,
+      "count": 3,
+      "team": "nlp",
+      "submit_h": 4
+    }
+  ]
+}

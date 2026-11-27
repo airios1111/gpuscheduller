@@ -1,0 +1,23 @@
+{
+  "_level": 6,
+  "_difficulty": "medium",
+  "_challenge": "elastic training must use 2+ nodes to meet its deadline",
+  "cluster": {
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "objective": "cost",
+  "workloads": [
+    {
+      "name": "pretrain",
+      "kind": "training",
+      "gpu_hours": 128,
+      "parallel_fraction": 0.995,
+      "deadline_h": 6
+    }
+  ]
+}

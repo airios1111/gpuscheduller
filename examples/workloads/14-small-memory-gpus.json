@@ -1,0 +1,45 @@
+{
+  "_level": 14,
+  "_difficulty": "hard",
+  "_challenge": "A100-40GB: LoRA and QLoRA fit where full fine-tuning would not",
+  "cluster": {
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu": "A100-40GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "mistral-lora",
+      "kind": "training",
+      "params_b": 7,
+      "tokens_b": 0.5,
+      "method": "lora",
+      "deadline_h": 24
+    },
+    {
+      "name": "llama-qlora",
+      "kind": "training",
+      "params_b": 70,
+      "tokens_b": 0.05,
+      "method": "qlora",
+      "deadline_h": 24,
+      "priority": 2
+    },
+    {
+      "name": "tiny-full",
+      "kind": "training",
+      "params_b": 1,
+      "tokens_b": 1,
+      "deadline_h": 24
+    },
+    {
+      "name": "embed",
+      "kind": "inference",
+      "params_b": 1,
+      "replicas": 2
+    }
+  ]
+}

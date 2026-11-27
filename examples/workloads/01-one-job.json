@@ -1,0 +1,22 @@
+{
+  "_level": 1,
+  "_difficulty": "easy",
+  "_challenge": "a single 4-GPU job on one node",
+  "cluster": {
+    "nodes": 1,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "solo",
+      "kind": "batch",
+      "gpus": 4,
+      "hours": 2,
+      "count": 1
+    }
+  ]
+}

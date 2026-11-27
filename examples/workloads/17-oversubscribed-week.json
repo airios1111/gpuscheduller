@@ -1,0 +1,71 @@
+{
+  "_level": 17,
+  "_difficulty": "very hard",
+  "_challenge": "demand exceeds capacity before the deadlines; minimise lateness",
+  "cluster": {
+    "nodes": 2,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "proj0",
+      "kind": "training",
+      "gpu_hours": 120,
+      "deadline_h": 10,
+      "priority": 3,
+      "parallel_fraction": 0.99
+    },
+    {
+      "name": "proj1",
+      "kind": "training",
+      "gpu_hours": 80,
+      "deadline_h": 8,
+      "priority": 1,
+      "parallel_fraction": 0.99
+    },
+    {
+      "name": "proj2",
+      "kind": "training",
+      "gpu_hours": 64,
+      "deadline_h": 6,
+      "priority": 2,
+      "parallel_fraction": 0.99
+    },
+    {
+      "name": "proj3",
+      "kind": "training",
+      "gpu_hours": 100,
+      "deadline_h": 12,
+      "priority": 1,
+      "parallel_fraction": 0.99
+    },
+    {
+      "name": "proj4",
+      "kind": "training",
+      "gpu_hours": 40,
+      "deadline_h": 4,
+      "priority": 5,
+      "parallel_fraction": 0.99
+    },
+    {
+      "name": "proj5",
+      "kind": "training",
+      "gpu_hours": 60,
+      "deadline_h": 9,
+      "priority": 2,
+      "parallel_fraction": 0.99
+    },
+    {
+      "name": "proj6",
+      "kind": "training",
+      "gpu_hours": 90,
+      "deadline_h": 14,
+      "priority": 1,
+      "parallel_fraction": 0.99
+    }
+  ]
+}

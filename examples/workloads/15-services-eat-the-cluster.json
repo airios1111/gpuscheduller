@@ -1,0 +1,51 @@
+{
+  "_level": 15,
+  "_difficulty": "hard",
+  "_challenge": "services hold most GPUs; batch work lives in the remainder",
+  "cluster": {
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "llm-70b",
+      "kind": "inference",
+      "params_b": 70,
+      "precision": "fp8",
+      "qps": 6,
+      "output_tokens": 400
+    },
+    {
+      "name": "llm-8b",
+      "kind": "inference",
+      "params_b": 8,
+      "qps": 30,
+      "output_tokens": 200
+    },
+    {
+      "name": "rerank",
+      "kind": "inference",
+      "params_b": 1,
+      "replicas": 4
+    },
+    {
+      "name": "ft",
+      "kind": "training",
+      "gpu_hours": 40,
+      "max_gpus": 8,
+      "deadline_h": 12
+    },
+    {
+      "name": "evals",
+      "kind": "batch",
+      "gpus": 1,
+      "hours": 1,
+      "count": 10,
+      "deadline_h": 6
+    }
+  ]
+}

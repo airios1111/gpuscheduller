@@ -1,0 +1,47 @@
+{
+  "_level": 5,
+  "_difficulty": "medium",
+  "_challenge": "submission order misses deadlines; earliest-deadline-first meets all",
+  "cluster": {
+    "nodes": 1,
+    "gpus_per_node": 8,
+    "gpu": "H100-80GB",
+    "topology": "nvswitch",
+    "nodes_per_rack": 4,
+    "price_per_gpu_hour": 2.5
+  },
+  "workloads": [
+    {
+      "name": "report",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 3,
+      "count": 1,
+      "deadline_h": 12
+    },
+    {
+      "name": "demo",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 2,
+      "count": 1,
+      "deadline_h": 2
+    },
+    {
+      "name": "paper",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 4,
+      "count": 1,
+      "deadline_h": 9
+    },
+    {
+      "name": "ablation",
+      "kind": "batch",
+      "gpus": 8,
+      "hours": 1,
+      "count": 1,
+      "deadline_h": 3
+    }
+  ]
+}
