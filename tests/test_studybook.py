@@ -36,6 +36,27 @@ class TestStudyBook(unittest.TestCase):
             for cmd, desc, tag in sec["rows"]:
                 self.assertIn(tag, ("", *gpu_cli.TAGS), cmd)
 
+    def test_expert_problems(self):
+        import studybook_expert as X
+        self.assertIn('id="appG"', self.html)
+        self.assertIn('id="appH"', self.html)
+        self.assertEqual(len(X.problems()), len(X.solutions()))
+        e = X.p2()  # EASY delays B (not the head) by 83 s: checked on the lab's simulator
+        self.assertEqual(e["strict"]["starts"], {"R": 0, "A": 10, "B": 20, "C": 35})
+        self.assertEqual(e["backfill"]["starts"], {"R": 0, "A": 10, "B": 103, "C": 3})
+        m = X.p11()  # the hand-made 5-GPU MIG layout is valid; the lab's packer needs 6
+        self.assertEqual(X.check_mig_layout(X.OPTIMAL_MIG), m["req"])
+        self.assertEqual((len(X.OPTIMAL_MIG), m["ffd"]), (5, 6))
+        self.assertEqual(X.p3()["xA"], 12.0)
+        self.assertEqual(X.p1()["choice"]["c"], 4)
+        self.assertEqual(X.p10()["n15"], 39)
+        for snippet in ("B 103", "slice <b>4</b>", "strategy-proof", "5,124 tokens/s"):
+            self.assertIn(snippet, self.html)
+        with open(os.path.join(ROOT, "docs", "expert-exam.html"), encoding="utf-8") as f:
+            exam = f.read()
+        self.assertIn("Beating first-fit decreasing", exam)
+        self.assertNotIn('id="appH"', exam)  # the exam has no solutions
+
     def test_colab_notebook(self):
         import json
         import make_colab

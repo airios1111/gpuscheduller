@@ -20,6 +20,7 @@ from studybook_explain import EXPLAIN  # noqa: E402
 import studybook_diagrams as D  # noqa: E402
 import gpu_cli  # noqa: E402
 import studybook_cuda  # noqa: E402
+import studybook_expert  # noqa: E402
 from gpusched.live import backend as BE  # noqa: E402
 from gpusched.live.algorithms import TIRESIAS_STARVE, TIRESIAS_THRESHOLDS  # noqa: E402
 from gpusched.live.agents import DEFAULT_TARGETS, default_params  # noqa: E402
@@ -1445,7 +1446,7 @@ def toc(titles: list[str]) -> str:
             out.append(f"<div><b>Part {PARTS[i]}</b>")
             part = i
         out.append(f'<a href="#ch{i}">{i}. {t}</a>')
-    out.append("</div><div><b>Appendices</b><a href='#appA'>A. Formula sheet</a><a>B. Glossary</a><a>C. Answers</a><a>D. References</a><a href='#appE'>E. GPU command-line refresher</a><a href='#appF'>F. What is CUDA?</a></div>")
+    out.append("</div><div><b>Appendices</b><a href='#appA'>A. Formula sheet</a><a>B. Glossary</a><a>C. Answers</a><a>D. References</a><a href='#appE'>E. GPU command-line refresher</a><a href='#appF'>F. What is CUDA?</a><a href='#appG'>G. Expert problem set</a><a href='#appH'>H. Expert solutions</a></div>")
     return '<section class="brk"><h2 class="ch">Contents</h2><div class="toc">' + "".join(out) + "</div></section>"
 
 
@@ -1458,7 +1459,7 @@ def build() -> str:
         html_ = fn()
         chapters.append(html_)
         titles.append(html_.split('<h2 class="ch">', 1)[1].split("</h2>", 1)[0])
-    body = cover() + toc(titles) + howto() + "".join(chapters) + appendix_formulas() + appendix_glossary() + appendix_answers() + appendix_refs() + gpu_cli.to_html() + studybook_cuda.to_html()
+    body = cover() + toc(titles) + howto() + "".join(chapters) + appendix_formulas() + appendix_glossary() + appendix_answers() + appendix_refs() + gpu_cli.to_html() + studybook_cuda.to_html() + studybook_expert.to_html()
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GPU Scheduler Lab — Study Book</title>
 <style>{CSS}</style></head><body><div class="wrap">{body}</div></body></html>"""
 

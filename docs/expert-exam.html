@@ -1,0 +1,151 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Expert problem set</title><style>
+@page { size: A4; margin: 15mm 14mm 15mm; }
+* { box-sizing: border-box; }
+body { font: 12.6px/1.55 "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; }
+.wrap { max-width: 900px; margin: 0 auto; padding: 24px; }
+h1, h2, h3 { line-height: 1.25; }
+h2.ch { font-size: 22px; margin: 0 0 4px; } h3 { font-size: 15px; margin: 18px 0 6px; color: #1e3a8a; break-after: avoid; }
+p { margin: 6px 0 8px; }
+.brk { break-before: page; }
+.cover { height: 260mm; background: #0f172a; color: #fff; border-radius: 12px; padding: 60px 50px; display: flex; flex-direction: column; }
+.cover h1 { font-size: 40px; margin: 0 0 8px; } .cover .sub { font-size: 18px; color: #cbd5e1; margin: 0 0 30px; }
+.cover .bands span { display: inline-block; height: 8px; width: 18%; margin-right: 2%; border-radius: 4px; }
+.cover .blurb { margin-top: auto; color: #cbd5e1; font-size: 13.5px; max-width: 560px; }
+.part { background: #e2e8f0; border-left: 6px solid #2563eb; padding: 8px 14px; font-weight: 700; font-size: 13px; letter-spacing: .5px;
+  text-transform: uppercase; margin: 0 0 12px; border-radius: 0 4px 4px 0; }
+.chnum { color: #64748b; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
+.goals { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 14px; margin: 8px 0 12px; font-size: 12.3px; }
+.goals b { color: #334155; } .goals ul { margin: 4px 0 0; padding-left: 18px; }
+.fx { border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 8px; padding: 9px 14px 8px; margin: 10px 0 12px; break-inside: avoid; }
+.fx .t { font-size: 11px; font-weight: 700; color: #3730a3; text-transform: uppercase; letter-spacing: .5px; }
+.fx .t .id { color: #6366f1; margin-right: 6px; }
+.fx .x { font: 16px/1.9 "Cambria Math", Cambria, "Times New Roman", serif; text-align: center; margin: 4px 0; }
+.fx .w { font-size: 11.8px; color: #334155; border-top: 1px dashed #c7d2fe; padding-top: 5px; }
+.fx .w i, .x i { font-family: "Cambria Math", Cambria, "Times New Roman", serif; }
+.fr { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 3px; line-height: 1.35; }
+.fr > span:first-child { border-bottom: 1px solid #0f172a; padding: 0 4px 1px; } .fr > span:last-child { padding: 1px 4px 0; }
+.sq { white-space: nowrap; } .sq > span { border-top: 1px solid #0f172a; padding: 0 2px; }
+.ux { border: 1px solid #e0e7ff; border-top: none; border-radius: 0 0 8px 8px; margin: -12px 0 14px; padding: 8px 14px 6px; background: #fcfcff; font-size: 12.1px; }
+.ux .t { font-size: 11px; font-weight: 700; color: #4f46e5; text-transform: uppercase; letter-spacing: .5px; }
+.ux h5 { margin: 8px 0 3px; font-size: 11.5px; color: #3730a3; break-after: avoid; } .ux p { margin: 2px 0 6px; } .ux ul { margin: 2px 0 6px; padding-left: 18px; }
+.ux table { font-size: 11.5px; margin: 3px 0 6px; } .ux td.sym { white-space: nowrap; font-family: "Cambria Math", Cambria, serif; font-size: 13px; }
+.ux td.unit { color: #475569; } .ux th { background: #eef2ff; }
+.ex { border-left: 4px solid #0d9488; background: #f0fdfa; padding: 8px 14px; border-radius: 0 8px 8px 0; margin: 10px 0 12px; break-inside: avoid; }
+.ex .t { font-weight: 700; color: #0f766e; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+.try { border-left: 4px solid #d97706; background: #fffbeb; padding: 8px 14px; border-radius: 0 8px 8px 0; margin: 10px 0 12px; break-inside: avoid; }
+.try .t { font-weight: 700; color: #b45309; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+.key { border-left: 4px solid #7c3aed; background: #f5f3ff; padding: 8px 14px; border-radius: 0 8px 8px 0; margin: 10px 0 12px; break-inside: avoid; }
+.q { border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 14px; margin: 14px 0 6px; break-inside: avoid; }
+.q .t { font-weight: 700; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; } .q ol { margin: 4px 0; padding-left: 20px; }
+.chart { margin: 8px 0 12px; break-inside: avoid; text-align: center; }
+.chart .cap, .fig .cap { font-size: 11.5px; color: #64748b; text-align: left; margin-top: 2px; }
+.fig { margin: 8px 0 12px; break-inside: avoid; } .fig img { width: 100%; border: 1px solid #e2e8f0; border-radius: 6px; }
+.fig.diag img { border: none; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; margin: 6px 0 12px; break-inside: avoid; }
+th { text-align: left; background: #f8fafc; border-bottom: 1px solid #cbd5e1; padding: 5px 7px; } td { border-bottom: 1px solid #e2e8f0; padding: 4px 7px; vertical-align: top; }
+table.cli { break-inside: auto; } table.cli tr { break-inside: avoid; } code.cli { background: #f1f5f9; color: #0f172a; font-size: 10.5px; word-break: break-word; }
+code { background: #e2e8f0; padding: 0 4px; border-radius: 4px; font-size: 11.5px; }
+pre { background: #0f172a; color: #e2e8f0; padding: 9px 13px; border-radius: 8px; font-size: 11.5px; white-space: pre-wrap; break-inside: avoid; }
+.toc { columns: 2; column-gap: 28px; font-size: 12.5px; } .toc div { break-inside: avoid; margin-bottom: 8px; }
+.toc b { display: block; color: #1e3a8a; font-size: 11.5px; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 2px; }
+.toc a { color: #0f172a; text-decoration: none; display: block; }
+.sheet td:first-child { white-space: nowrap; color: #6366f1; font-weight: 700; } .sheet td:nth-child(3) { font: 13.5px "Cambria Math", Cambria, serif; }
+.gl dt { font-weight: 700; margin-top: 6px; } .gl dd { margin: 0 0 0 16px; color: #334155; }
+.ans li { margin-bottom: 5px; }
+@media print { .wrap { padding: 0; max-width: none; } a { color: inherit; } }
+</style></head><body><div class="wrap"><section class="brk" id="appG"><div class="chnum">GPU Scheduler Lab</div><h2 class="ch">Expert problem set</h2>
+<p>Twelve problems for someone who claims expertise in GPU cluster scheduling and large-scale ML systems. Each needs
+several ideas from this book combined with judgement; most have a trap that a formula-only answer falls into. Allow
+three hours, closed book except a calculator. 10 points each; 85 of 120 is expert level, 60 is solid. Worked solutions are in Appendix H of the study book; every number there is computed, and the EASY and MIG answers are checked against the lab's simulator
+and MIG packer.</p>
+<table><tr><th>#</th><th>Problem</th><th>Area</th><th>Points</th></tr><tr><td>1</td><td>Sizing the interactive headroom</td><td>Queueing theory</td><td>10</td></tr><tr><td>2</td><td>What EASY backfilling really guarantees</td><td>Batch scheduling</td><td>10</td></tr><tr><td>3</td><td>Dominant Resource Fairness with GPUs and CPUs</td><td>Fair sharing</td><td>10</td></tr><tr><td>4</td><td>Checkpointing a 16,384-GPU training run</td><td>Reliability</td><td>10</td></tr><tr><td>5</td><td>Hierarchical all-reduce</td><td>Interconnects</td><td>10</td></tr><tr><td>6</td><td>Why long-context decoding never becomes compute-bound</td><td>LLM serving</td><td>10</td></tr><tr><td>7</td><td>Fitting a 13B model on 80 GB GPUs</td><td>LLM training memory</td><td>10</td></tr><tr><td>8</td><td>Pipeline bubbles</td><td>Parallel training</td><td>10</td></tr><tr><td>9</td><td>Speculative decoding</td><td>LLM serving</td><td>10</td></tr><tr><td>10</td><td>Spending a power budget</td><td>Power and facilities</td><td>10</td></tr><tr><td>11</td><td>Beating first-fit decreasing at MIG packing</td><td>GPU partitioning</td><td>10</td></tr><tr><td>12</td><td>Least-attained service vs FCFS with heavy tails</td><td>Queue policies</td><td>10</td></tr></table><h3>G.1. Sizing the interactive headroom <span style='font-weight:400;color:#64748b'>(Queueing theory, 10 points)</span></h3>
+Interactive jobs arrive as a Poisson stream at 60 per hour. Each needs one GPU for an exponentially distributed
+time with mean 90 s. They run on a dedicated pool of <i>c</i> GPUs (the headroom) and queue FCFS when all are busy.
+<ol type="a"><li>(1) What is the offered load, and what is the smallest <i>c</i> for which the queue is stable?</li>
+<li>(4) For <i>c</i> = 2 … 5 give the probability that a job waits at all, the probability that it waits more than
+30 s, and the 95th-percentile wait. Which is the smallest <i>c</i> meeting a p95 target of 30 s?</li>
+<li>(3) Service times are in fact lognormal with σ = 0.7 (same mean). Estimate the mean wait for your <i>c</i> with a
+two-moment correction and say whether your choice changes. Why does variance matter more for small <i>c</i>?</li>
+<li>(2) How many GPU-hours per day does your headroom leave idle, and what would an expert do about it?</li></ol><h3>G.2. What EASY backfilling really guarantees <span style='font-weight:400;color:#64748b'>(Batch scheduling, 10 points)</span></h3>
+One node has 10 GPUs. Job R (6 GPUs, 10 s) starts at t = 0. Then A (8 GPUs, 10 s) arrives at t = 1, B (10 GPUs, 15 s)
+at t = 2, and C (2 GPUs, 100 s) at t = 3. Runtime estimates are exact.
+<ol type="a"><li>(2) State precisely what EASY backfilling guarantees, and what it does not.</li>
+<li>(4) Give every job's start time under strict FCFS and under EASY, the mean wait and the makespan of each.</li>
+<li>(2) Which job does EASY delay, by how much, and why does that not violate its guarantee?</li>
+<li>(2) Name a backfilling variant that never delays any queued job, and say what happens to C under it.</li></ol><h3>G.3. Dominant Resource Fairness with GPUs and CPUs <span style='font-weight:400;color:#64748b'>(Fair sharing, 10 points)</span></h3>
+A cluster has 32 GPUs and 256 CPU cores. User A's tasks each need ⟨2 GPUs, 4 CPUs⟩; user B's need ⟨1 GPU, 24 CPUs⟩.
+Both have unlimited tasks; allocations may be fractional.
+<ol type="a"><li>(4) Compute the DRF allocation: tasks per user, dominant shares, and what is left over.</li>
+<li>(2) Compare with a GPU-only fair share (16 GPUs each, integral tasks). How many tasks run in total in each case?</li>
+<li>(3) B claims its tasks need 32 CPUs. Recompute DRF. Does B gain? Which property of DRF does this illustrate?</li>
+<li>(1) Why can the leftover CPUs in (a) not be used, and is that a defect of DRF?</li></ol><h3>G.4. Checkpointing a 16,384-GPU training run <span style='font-weight:400;color:#64748b'>(Reliability, 10 points)</span></h3>
+A pre-training job uses 16,384 GPUs. Each GPU (with its share of host and network) fails independently with an MTBF of
+50,000 h; any single failure stops the job. Writing a checkpoint to the parallel file system takes C = 2 min and stalls
+training; a restart (reschedule, reload, warm-up) takes R = 10 min.
+<ol type="a"><li>(1) What is the job's mean time between failures M?</li>
+<li>(3) Give the checkpoint interval by Young's formula and by Daly's higher-order formula.</li>
+<li>(3) Estimate the fraction of machine time doing useful work at Young's interval, and with a habitual 1-hour interval.</li>
+<li>(3) The team moves to in-memory checkpoints (C = 10 s, written to a neighbour's RAM) and hot spares (R = 3 min).
+Recompute the interval and the efficiency. Which of the two changes mattered more, and why?</li></ol><h3>G.5. Hierarchical all-reduce <span style='font-weight:400;color:#64748b'>(Interconnects, 10 points)</span></h3>
+64 GPUs sit in 8 nodes of 8. Inside a node NVLink gives each GPU 450 GB/s with α = 1 µs per message; between nodes
+each GPU has its own 400 Gb/s (50 GB/s) rail with α = 5 µs. Gradients are 2 GB per step. Use the α–β model.
+<ol type="a"><li>(3) Time a flat ring all-reduce over all 64 GPUs (assume every hop costs the inter-node α and runs
+at the slowest link's bandwidth).</li>
+<li>(4) Time the hierarchical scheme: intra-node reduce-scatter, inter-node all-reduce per rail, intra-node all-gather.
+What speed-up do you get, and where does it come from?</li>
+<li>(3) A tree all-reduce costs about 2·log₂p·α + 2n/B. Above what message size n does the flat ring beat it on
+the inter-node network? What does that imply for small (e.g. 10 MB) gradient buckets?</li></ol><h3>G.6. Why long-context decoding never becomes compute-bound <span style='font-weight:400;color:#64748b'>(LLM serving, 10 points)</span></h3>
+A 70B-parameter model with grouped-query attention (80 layers, 8 KV heads of dimension 128) is served in bf16 on
+4 GPUs with tensor parallelism (80 GB, 3.35 TB/s and 989 TFLOP/s bf16 each; assume 50 % of peak is reachable in decode).
+Every request has a 4,096-token context.
+<ol type="a"><li>(2) How many bytes of KV cache does one token need, and one request?</li>
+<li>(2) Using 90 % of HBM, what is the largest batch that fits?</li>
+<li>(3) Write the decode step time as a function of batch size b and show that it is memory-bound for every b.
+What single ratio decides this?</li>
+<li>(3) Give the throughput at the largest batch, then with the KV cache in fp8. Why does a lossy KV format double
+throughput while faster tensor cores would change nothing?</li></ol><h3>G.7. Fitting a 13B model on 80 GB GPUs <span style='font-weight:400;color:#64748b'>(LLM training memory, 10 points)</span></h3>
+A 13B-parameter model (40 layers, hidden 5,120, 40 heads) is trained with mixed-precision Adam on 8 data-parallel
+80 GB GPUs, sequence length 4,096, micro-batch 1.
+<ol type="a"><li>(3) Give the model-state memory per GPU without ZeRO and with ZeRO stages 1, 2 and 3.</li>
+<li>(3) Give the activation memory per GPU without recomputation, with FlashAttention (no stored attention matrix),
+and with full activation recomputation (Korthikanti et al.: about s·h·(34 + 5·a·s/h) bytes per layer).</li>
+<li>(3) Which combinations fit in 80 GB with a realistic 10 % reserve? Rank them by cost.</li>
+<li>(1) What does ZeRO-3 cost in communication compared with plain data parallelism?</li></ol><h3>G.8. Pipeline bubbles <span style='font-weight:400;color:#64748b'>(Parallel training, 10 points)</span></h3>
+A model is split into p = 8 pipeline stages and trained with micro-batches.
+<ol type="a"><li>(3) With the 1F1B schedule, what fraction of time is idle (the bubble) as a function of the number of
+micro-batches m? How large must m be for a bubble of at most 5 %?</li>
+<li>(3) With the interleaved schedule and v = 4 model chunks per GPU, how large must m be for the same bubble?
+What do you pay for it?</li>
+<li>(2) With m = 64, compare both schedules' bubbles.</li>
+<li>(2) Why does 1F1B need far less activation memory than GPipe for the same bubble?</li></ol><h3>G.9. Speculative decoding <span style='font-weight:400;color:#64748b'>(LLM serving, 10 points)</span></h3>
+A draft model proposes γ tokens; the target model verifies them in one forward pass and accepts each proposed token
+independently with probability α = 0.8 (stopping at the first rejection, but always producing one token of its own).
+A draft step costs c = 0.05 of a target step. Decoding is memory-bound, so verifying γ + 1 tokens costs one target step.
+<ol type="a"><li>(3) Derive the expected number of tokens produced per round.</li>
+<li>(3) Give the speed-up for γ = 4 and the γ that maximises it.</li>
+<li>(2) For γ = 4, how low may α be before speculation stops paying off?</li>
+<li>(2) At large batch sizes decoding becomes compute-bound and verification costs γ + 1 target steps. What happens
+to the speed-up, and what does this mean for a serving system under heavy load?</li></ol><h3>G.10. Spending a power budget <span style='font-weight:400;color:#64748b'>(Power and facilities, 10 points)</span></h3>
+Use the lab's power model: a GPU drawing P watts runs at speed ((P − 70)/630)^(1/3) above the voltage knee at 385 W,
+and linearly in P − 70 below it (continuous at the knee); 70 W is the idle floor; the maximum is 700 W. The cluster has
+64 GPUs.
+<ol type="a"><li>(3) The GPUs may draw 30 kW in total. Compare all 64 GPUs at an equal cap with 48 GPUs at 625 W and 16
+switched off. Explain the result from the shape of the curve.</li>
+<li>(4) The budget drops to 15 kW. Find the number of GPUs to run (the rest switched off) that maximises total speed.
+What general rule do (a) and (b) together give?</li>
+<li>(3) Now the idle GPUs cannot be switched off and draw 70 W each. Redo (b).</li></ol><h3>G.11. Beating first-fit decreasing at MIG packing <span style='font-weight:400;color:#64748b'>(GPU partitioning, 10 points)</span></h3>
+Use the lab's H100 80 GB MIG model: 3g.40gb uses 4 of the 8 memory slices and 3 of the 7 compute slices and may start
+at slice 0 or 4; 2g.20gb uses 2 and 2 and starts at 0, 2 or 4; 1g.10gb uses 1 and 1 and starts at 0 … 6. Instances on
+one GPU may not share memory slices and may use at most 7 compute slices in total.
+Requests: 4 × 3g.40gb, 6 × 2g.20gb, 10 × 1g.10gb.
+<ol type="a"><li>(2) Give the lower bounds on the number of GPUs from memory slices and from compute slices.</li>
+<li>(2) The lab's packer (first-fit decreasing: largest first, each at the first GPU and the first valid start) needs
+6 GPUs. Explain which slices it wastes.</li>
+<li>(4) Find a layout on the minimum number of GPUs.</li>
+<li>(2) What general lesson about start-offset constraints does this show, and how would you make the packer optimal
+for requests of this size?</li></ol><h3>G.12. Least-attained service vs FCFS with heavy tails <span style='font-weight:400;color:#64748b'>(Queue policies, 10 points)</span></h3>
+Model the cluster as one M/G/1 server at load ρ = 0.8. 90 % of jobs need 1 minute, 10 % need 100 minutes.
+<ol type="a"><li>(3) Give the mean response time of short jobs, long jobs and all jobs under FCFS.</li>
+<li>(4) Under preemptive least-attained-service (LAS, the idea behind Tiresias), a job of size x has mean
+response time T(x) = λ·E[min(S,x)²] / (2(1 − ρₓ)²) + x/(1 − ρₓ), with ρₓ = λ·E[min(S,x)]. Compute the same three numbers.</li>
+<li>(3) Interpret the result. What does Tiresias add to plain LAS, and why does it need no runtime estimates?</li></ol></section></div></body></html>
