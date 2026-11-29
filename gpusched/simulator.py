@@ -184,7 +184,7 @@ class Simulator:
 
     # ------------------------------------------------------------ lifecycle
     def _arrive(self, s: JobState, t: float, events: list) -> None:
-        key = (s.job.gpus_per_pod, s.job.pods, s.job.pool)
+        key = (s.job.gpus_per_pod, s.job.pods, s.job.pool, s.job.nodes)
         if key not in self._fits:
             self._fits[key] = can_ever_fit(self.cluster, s.job)
         if not self._fits[key]:
@@ -428,7 +428,7 @@ class Simulator:
                 if self._quota_status(s, s.job.gpus_per_pod) == "blocked":
                     s.reason = "waiting for quota"
                     continue
-                p = place_pods(self.cluster, s.job.gpus_per_pod, 1, pol, s.job.pool)
+                p = place_pods(self.cluster, s.job.gpus_per_pod, 1, pol, s.job.pool, s.job.nodes)
                 if p is None:
                     s.reason = f"{placed}/{s.job.pods} pods placed, waiting for GPUs"
                     continue

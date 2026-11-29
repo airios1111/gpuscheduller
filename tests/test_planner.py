@@ -414,3 +414,69 @@ class TestScale(unittest.TestCase):
                 live.append(f"j{step}")
             self.assertEqual(fast.owner, plain.owner)
             self.assertEqual(fast.free_total, plain.free_total)
+
+
+class TestReplanning(unittest.TestCase):
+    LIVE = {"cluster": {"nodes": 4, "gpus_per_node": 8, "unavailable_nodes": ["n3"]},
+            "planning": {"duration_margin": 1.2},
+            "running": [{"name": "sft", "gpus": 16, "remaining_h": 2.5, "nodes": ["n0", "n1"], "priority": 3,
+                         "deadline_h": 6}],
+            "workloads": [{"name": "lora", "kind": "training", "params_b": 8, "tokens_b": 1, "method": "lora",
+                           "deadline_h": 8},
+                          {"name": "evals", "kind": "batch", "gpus": 2, "hours": 1, "count": 4, "after": "sft"}]}
+
+    def test_running_jobs_down_nodes_and_margin(self):
+        plan = P.optimize(P.parse_spec(self.LIVE))
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        res = plan.best.result
+        name = {i: sp.name for i, sp in enumerate(res.cluster.specs)}
+        self.assertEqual(sorted(name[n] for n, _ in res.jobs["sft"].history[0][2]), ["n0", "n1"])
+        self.assertAlmostEqual(res.jobs["sft"].end_time, 3.0)  # 2.5 h x 1.2
+        for jid, st in res.jobs.items():  # nothing but the placeholder uses the down node
+            if st.history and jid != "_down_n3":
+                self.assertNotIn("n3", [name[n] for n, _ in st.history[0][2]])
+        self.assertGreaterEqual(plan.best.per_workload["evals"]["start"], 3.0 - 1e-9)
+        self.assertNotIn("sft", [plan.spec.workloads[i].name for i in plan.candidate.order])  # never reordered
+
+    def test_running_errors(self):
+        bad = [{"name": "x", "gpus": 8, "remaining_h": 1, "nodes": ["n99"]},
+               {"name": "x", "gpus": 12, "gpus_per_pod": 8, "remaining_h": 1},
+               {"name": "x", "gpus": 8}]
+        for r in bad:
+            with self.subTest(r=r), self.assertRaises(P.SpecError):
+                P.parse_spec({"cluster": {"nodes": 2}, "running": [r], "workloads": []})
+        with self.assertRaises(P.SpecError):
+            P.parse_spec({"cluster": {"nodes": 2}, "planning": {"duration_margin": 0.8},
+                          "workloads": [{"name": "a", "kind": "batch", "gpus": 1, "hours": 1}]})
+
+    def test_rolling_horizon(self):
+        from gpusched import replan
+
+        with open(EXAMPLE, encoding="utf-8") as f:
+            d0 = json.load(f)
+        p0 = P.optimize(P.parse_spec(d0)).to_dict()
+        d1 = replan.advance(d0, p0, 4.0)
+        self.assertEqual(sorted(d1["_replanned"]["finished"]), ["code-8b-lora", "hparam-sweep"])
+        (r,) = d1["running"]
+        self.assertEqual((r["name"], r["gpus"], sorted(r["nodes"])), ("llama-70b-sft", 24, ["n1", "n2", "n3"]))
+        self.assertAlmostEqual(r["remaining_h"], 8.4267 - 4.0, places=2)
+        p1 = P.optimize(P.parse_spec(d1))
+        self.assertTrue(p1.report.ok)
+        self.assertEqual(p1.best.misses, 0)
+        # a node fails: the job running there goes back to the queue
+        d2 = replan.advance(d1, p1.to_dict(), 1.0, down=["n3"])
+        self.assertNotIn("running", d2)
+        self.assertIn("llama-70b-sft", [w["name"] for w in d2["workloads"]])
+        self.assertEqual(d2["cluster"]["unavailable_nodes"], ["n3"])
+        P.parse_spec(d2)  # still a valid description
+
+    def test_verifier_catches_a_pinned_job_moved(self):
+        from gpusched.model import ClusterConfig, Job
+        from gpusched.simulator import SchedulerConfig, simulate
+        from gpusched.verify import verify_simulation
+
+        result = simulate(ClusterConfig(2, 8), [Job("j", 8, duration=1.0, nodes=("n1",))], SchedulerConfig())
+        self.assertTrue(verify_simulation(result).ok)
+        self.assertEqual(result.jobs["j"].history[0][2][0][0], 1)
+        result.jobs["j"].history[0][2] = [(0, tuple(range(8)))]
+        self.assertIn("shape", verify_simulation(result).rules_broken())

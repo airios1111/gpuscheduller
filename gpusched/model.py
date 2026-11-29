@@ -32,6 +32,7 @@ class Job:
     est_duration: Optional[float] = None
     after: tuple = ()
     pool: str = ""  # run only on nodes of this pool ("" = any node)
+    nodes: tuple = ()  # run only on these nodes, by name ("n3"); for jobs that are already running there
 
     def __post_init__(self) -> None:
         if self.gpus_per_pod < 1:
@@ -61,6 +62,10 @@ class Job:
             d["after"] = list(d["after"])
         if not d["pool"]:
             del d["pool"]
+        if not d["nodes"]:
+            del d["nodes"]
+        else:
+            d["nodes"] = list(d["nodes"])
         return d
 
     @classmethod
@@ -75,6 +80,7 @@ class Job:
             est_duration=(float(d["est_duration"]) if d.get("est_duration") is not None else None),
             after=tuple(str(x) for x in d.get("after", ()) or ()),
             pool=str(d.get("pool", "") or ""),
+            nodes=tuple(str(x) for x in d.get("nodes", ()) or ()),
         )
 
 

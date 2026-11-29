@@ -131,6 +131,13 @@ class Workload:
     team: str = "default"
     notes: list = field(default_factory=list)
     after: tuple = ()  # names of workloads that must finish before this one starts
+    running: bool = False  # already running when the plan starts: fixed shape, placed first
+    nodes: tuple = ()  # node names a running workload occupies (empty: anywhere)
+
+    @property
+    def movable(self) -> bool:
+        """True if the planner may order it (not a service, not already running)."""
+        return not self.service and not self.running
 
     @property
     def service(self) -> bool:
@@ -162,6 +169,9 @@ class PlanSpec:
     warnings: list = field(default_factory=list)
     raw: Optional[dict] = field(default=None, repr=False)  # the description, for right-sizing
     pools: list = field(default_factory=list)  # PoolInfo, for a mixed cluster
+    down_nodes: tuple = ()  # node names that are unavailable (failed, cordoned, in maintenance)
+    node_gpus: dict = field(default_factory=dict)  # node name -> GPUs, for blocking down nodes
+    duration_margin: float = 1.0  # every planned run time is multiplied by this
 
     def price(self, pool: str) -> float:
         for p in self.pools:
@@ -448,14 +458,56 @@ def _size(d: dict, kind: str, gpu: GpuType, cfg: ClusterConfig, pools: list) -> 
     return shapes, notes
 
 
+_RUNNING_KEYS = {"name", "gpus", "gpus_per_pod", "remaining_h", "priority", "deadline_h", "team", "pool", "nodes"}
+
+
+def _parse_running(items, cfg: ClusterConfig, pools: list, node_gpus: dict, margin: float) -> list:
+    """Jobs already running when the plan starts (for re-planning a live cluster). Each keeps its
+    shape and, if `nodes` is given, its nodes; the planner places them first and plans around them."""
+    if not isinstance(items, list):
+        raise SpecError("running must be a list")
+    out = []
+    for i, d in enumerate(items):
+        if not isinstance(d, dict) or "name" not in d:
+            raise SpecError(f"running #{i + 1} must be an object with a name")
+        unknown = set(d) - _RUNNING_KEYS
+        if unknown:
+            raise SpecError(f"{d['name']}: unknown keys for a running job: {', '.join(sorted(unknown))}")
+        pool = d.get("pool", "")
+        if pool and pool not in [p.name for p in pools]:
+            raise SpecError(f"{d['name']}: unknown pool {pool!r}")
+        gpn = next((p.cfg.gpus_per_node for p in pools if p.name == pool), cfg.gpus_per_node)
+        gpus = _num(d, "gpus", integer=True)
+        if gpus is None:
+            raise SpecError(f"{d['name']}: a running job needs gpus")
+        gpp = _num(d, "gpus_per_pod", min(gpus, gpn), integer=True)
+        if gpus % gpp or gpp > gpn:
+            raise SpecError(f"{d['name']}: gpus must be a multiple of gpus_per_pod, and a pod must fit in a node")
+        hours = _num(d, "remaining_h")
+        if hours is None:
+            raise SpecError(f"{d['name']}: a running job needs remaining_h")
+        nodes = d.get("nodes", [])
+        if not isinstance(nodes, list) or any(n not in node_gpus for n in nodes):
+            raise SpecError(f"{d['name']}: nodes must list node names ({', '.join(list(node_gpus)[:3])}, ...)")
+        shape = Shape(gpus // gpp, gpp, round(hours * margin, 4), pool=pool, label="running")
+        notes = [f"already running: {hours:g} h left" + (f", x{margin:g} margin" if margin != 1 else "")
+                 + (f", on {', '.join(nodes)}" if nodes else "")]
+        out.append(Workload(name=str(d["name"]), kind="running", shapes=[shape], notes=notes,
+                            priority=_num(d, "priority", 1.0), deadline_h=_num(d, "deadline_h"),
+                            team=str(d.get("team", "default")), running=True, nodes=tuple(nodes)))
+    return out
+
+
 def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
     """Build a PlanSpec from a workload description (the parsed JSON)."""
     if not isinstance(data, dict):
         raise SpecError("the description must be a JSON object")
-    unknown = {k for k in data if not k.startswith("_")} - {"cluster", "workloads", "objective", "quotas"}
+    unknown = {k for k in data if not k.startswith("_")} - {"cluster", "workloads", "objective", "quotas",
+                                                          "running", "planning"}
     if unknown:
         raise SpecError(f"unknown top-level keys: {', '.join(sorted(unknown))}")
     c = dict(data.get("cluster", {}))
+    down = c.pop("unavailable_nodes", [])
     pools: list = []
     if "pools" in c:
         cfg, gpu, price, pools = _parse_pools(c)
@@ -469,10 +521,27 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
     if quotas is not None and not (isinstance(quotas, dict) and all(isinstance(v, int) for v in quotas.values())):
         raise SpecError("quotas must map team names to GPU counts")
 
-    items = data.get("workloads")
-    if not isinstance(items, list) or not items:
+    planning = data.get("planning", {})
+    if not isinstance(planning, dict) or set(planning) - {"duration_margin"}:
+        raise SpecError("planning takes only duration_margin")
+    margin = _num(planning, "duration_margin", 1.0)
+    if margin < 1:
+        raise SpecError("planning.duration_margin must be >= 1 (plan for jobs running longer, not shorter)")
+    from .model import Cluster
+
+    node_gpus = {sp.name: sp.gpus for sp in Cluster.build(cfg).specs}
+    if not isinstance(down, list) or any(n not in node_gpus for n in down):
+        raise SpecError(f"cluster.unavailable_nodes must list node names ({', '.join(list(node_gpus)[:3])}, ...)")
+
+    items = data.get("workloads", [])
+    if not isinstance(items, list) or not (items or data.get("running")):
         raise SpecError("workloads must be a non-empty list")
     workloads, seen = [], set()
+    for w in _parse_running(data.get("running", []), cfg, pools, node_gpus, margin):
+        if w.name in seen:
+            raise SpecError(f"{w.name}: names must be unique")
+        seen.add(w.name)
+        workloads.append(w)
     for i, d in enumerate(items):
         if not isinstance(d, dict):
             raise SpecError(f"workload #{i + 1} must be an object")
@@ -488,6 +557,9 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
             raise SpecError(f"{d['name']}: names must be unique and must not contain '#'")
         seen.add(d["name"])
         shapes, notes = _size(d, kind, gpu, cfg, pools)
+        if margin != 1:
+            shapes = [replace(x, hours=round(x.hours * margin, 4)) if x.hours else x for x in shapes]
+            notes = notes + [f"run times planned with a x{margin:g} margin"]
         after = d.get("after", [])
         if isinstance(after, str):
             after = [after]
@@ -502,12 +574,15 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
             after=tuple(dict.fromkeys(after))))
     _check_dependencies(workloads)
 
-    spec = PlanSpec(cfg, gpu, workloads, objective, price, quotas, raw=data, pools=pools)
-    reserved = sum(w.shapes[0].total_gpus for w in workloads if w.service)
+    spec = PlanSpec(cfg, gpu, workloads, objective, price, quotas, raw=data, pools=pools,
+                    down_nodes=tuple(dict.fromkeys(down)), node_gpus=node_gpus, duration_margin=margin)
+    reserved = (sum(w.shapes[0].total_gpus for w in workloads if w.service)
+                + sum(node_gpus[n] for n in spec.down_nodes))
     if reserved >= cfg.total_gpus and any(not w.service for w in workloads):
-        raise SpecError(f"services reserve {reserved} of {cfg.total_gpus} GPUs; nothing is left for the other workloads")
+        raise SpecError(f"services and unavailable nodes take {reserved} of {cfg.total_gpus} GPUs; "
+                        "nothing is left for the other workloads")
     for w in workloads:
-        if not w.service and w.shapes[0].gpus > cfg.total_gpus - reserved:
+        if w.movable and w.shapes[0].gpus > cfg.total_gpus - reserved:
             spec.warnings.append(f"{w.name} needs {w.shapes[0].gpus} GPUs but services leave only "
                                  f"{cfg.total_gpus - reserved}; it can only start when a service ends")
     return spec
@@ -586,7 +661,8 @@ def _job_id(w: Workload, r: int, s: Shape) -> str:
 
 def build_jobs(spec: PlanSpec, cand: Candidate) -> list:
     """The simulator jobs for a candidate, in priority order (services first)."""
-    seq = [i for i, w in enumerate(spec.workloads) if w.service] + list(cand.order)
+    seq = ([i for i, w in enumerate(spec.workloads) if w.service]
+           + [i for i, w in enumerate(spec.workloads) if w.running] + list(cand.order))
     ids = {}
     for i, w in enumerate(spec.workloads):
         s = w.shapes[cand.shapes[i]]
@@ -598,8 +674,10 @@ def build_jobs(spec: PlanSpec, cand: Candidate) -> list:
         after = tuple(j for a in w.after for j in ids[a])
         for r in range(s.replicas):
             jobs.append(Job(_job_id(w, r, s), s.gpus_per_pod, s.pods, duration=s.hours or SERVICE_HOURS,
-                            arrival=w.submit_h, team=w.team, after=after, pool=s.pool))
-    return jobs
+                            arrival=w.submit_h, team=w.team, after=after, pool=s.pool, nodes=w.nodes))
+    # Unavailable nodes are held for the whole plan by a placeholder job pinned to each of them.
+    down = [Job(f"_down_{n}", spec.node_gpus[n], 1, duration=SERVICE_HOURS, nodes=(n,)) for n in spec.down_nodes]
+    return down + jobs
 
 
 def sched_config(spec: PlanSpec, cand: Candidate) -> SchedulerConfig:
@@ -622,7 +700,10 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
         done = all(st.status == "done" and st.end_time < SERVICE_HOURS / 2 for st in sts)
         nodes = sorted({n for st in sts for _, _, pl in st.history[:1] for n, _ in pl})
         end = max(st.end_time for st in sts) if done else math.inf
-        per[w.name] = {"start": min(starts) if starts else None, "end": None if w.service else end,
+        start = min(starts) if starts else None
+        if start is not None and start >= SERVICE_HOURS / 2:
+            start = None  # could only start once a service ended: never within the plan
+        per[w.name] = {"start": start, "end": None if w.service else end,
                        "nodes": nodes}
         if w.service:
             if not starts or len(starts) < len(sts):
@@ -654,7 +735,7 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
 
 # --------------------------------------------------------------------------- optimisation
 def _orders(spec: PlanSpec, shapes: tuple) -> dict:
-    idx = [i for i, w in enumerate(spec.workloads) if not w.service]
+    idx = [i for i, w in enumerate(spec.workloads) if w.movable]
     W = spec.workloads
 
     def hours(i):
@@ -725,6 +806,23 @@ class Plan:
     def jobs(self) -> list:
         return build_jobs(self.spec, self.candidate)
 
+    def _jobs_of(self, w: Workload, s: Shape) -> list:
+        """Each job of a workload as planned: id, start, end (None: a service) and nodes."""
+        result = self.best.result
+        if result is None:
+            return []
+        specs = result.cluster.specs
+        out = []
+        for r in range(s.replicas):
+            st = result.jobs.get(_job_id(w, r, s))
+            if st is None:
+                continue
+            seg = st.history[0] if st.history else None
+            out.append({"id": st.id, "start_h": st.first_start,
+                        "end_h": None if w.service or st.status != "done" else st.end_time,
+                        "nodes": [specs[n].name for n, _ in seg[2]] if seg else []})
+        return out
+
     def to_dict(self) -> dict:
         cfg, W = self.spec.cluster, self.spec.workloads
         rows = []
@@ -732,13 +830,14 @@ class Plan:
             s = w.shapes[self.candidate.shapes[i]]
             p = self.best.per_workload[w.name]
             rows.append({
-                "name": w.name, "kind": w.kind, "team": w.team, "priority": w.priority,
+                "name": w.name, "kind": w.kind, "team": w.team, "priority": w.priority, "running": w.running,
                 "shape": s.describe(), "replicas": s.replicas, "pods": s.pods, "gpus_per_pod": s.gpus_per_pod,
                 "gpus": s.total_gpus, "hours": s.hours, "gpu_hours": s.gpu_hours if s.hours else None,
                 "start_h": p["start"], "end_h": p["end"], "deadline_h": w.deadline_h,
                 "deadline_met": None if w.deadline_h is None or p["end"] is None else p["end"] <= w.deadline_h + 1e-9,
                 "nodes": [f"n{n}" for n in p["nodes"]], "notes": w.notes,
                 "options": [o.option() for o in w.shapes],
+                "jobs": self._jobs_of(w, s),
             })
         return {
             "cluster": ({"pools": [{"name": p.name, "nodes": p.cfg.nodes, "gpus_per_node": p.cfg.gpus_per_node,
@@ -797,7 +896,7 @@ def _directed_move(spec: PlanSpec, c: Candidate, o: Outcome, rng: random.Random)
     late = []
     for i, w in enumerate(W):
         end = o.per_workload[w.name]["end"]
-        if w.service or w.deadline_h is None or end is None:
+        if not w.movable or w.deadline_h is None or end is None:
             continue
         if end > w.deadline_h + 1e-9:
             late.append((i, w.priority * (min(end, 1e5) - w.deadline_h)))
@@ -843,7 +942,7 @@ EXACT_LIMIT = 10_000  # enumerate the whole decision space when it has at most t
 
 def decision_space(spec: PlanSpec) -> int:
     """How many allocations exist: shapes x priority orders x placement policies x blocking modes."""
-    n = sum(1 for w in spec.workloads if not w.service)
+    n = sum(1 for w in spec.workloads if w.movable)
     if n > 12:  # n! alone is beyond any exact limit; avoid computing a huge number
         return 10 ** 12
     return (math.prod(len(w.shapes) for w in spec.workloads) * math.factorial(n)
@@ -853,7 +952,7 @@ def decision_space(spec: PlanSpec) -> int:
 def _exhaustive(spec: PlanSpec, ev) -> tuple:
     import itertools
 
-    idx = [i for i, w in enumerate(spec.workloads) if not w.service]
+    idx = [i for i, w in enumerate(spec.workloads) if w.movable]
     best_c, best_o = None, None
     for shapes in itertools.product(*(range(len(w.shapes)) for w in spec.workloads)):
         for order in itertools.permutations(idx):
@@ -1066,9 +1165,11 @@ def render(plan: Plan, width: int = 48) -> str:
             status = f"met ({r['deadline_h'] - r['end_h']:.1f} h slack)"
         else:
             status = f"LATE by {r['end_h'] - r['deadline_h']:.1f} h"
-        out.append(f"{rank.get(i, 'S'):>{rw}}  {r['name'][:18]:<18} {r['kind']:<9} {r['shape'][:22]:<22} "
+        out.append(f"{rank.get(i, 'R' if spec.workloads[i].running else 'S'):>{rw}}  {r['name'][:18]:<18} {r['kind']:<9} {r['shape'][:22]:<22} "
                    f"{_fmt(r['start_h']):>6} {_fmt(r['end_h']):>7} {_fmt(r['deadline_h']):>8}  {status}")
-    out.append("(# = priority rank, S = service, placed first; times in hours)")
+    out.append("(# = priority rank, S = service, R = already running; both placed first; times in hours)"
+               if any(w.running for w in spec.workloads) else
+               "(# = priority rank, S = service, placed first; times in hours)")
     if big:
         hidden = len(d["workloads"]) - min(len(shown), MAX_ROWS)
         out.append(f"({len(d['workloads'])} workloads: showing late workloads and services only; {hidden} more not shown. "
