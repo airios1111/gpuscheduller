@@ -13,7 +13,8 @@ weighted lateness than the best of them. It is also the only tool here that:
 
 It is **not** a replacement for Slurm, Kubernetes with Kueue or Volcano, Run:ai or Ray. Those run
 real clusters: they react to failures and new arrivals, preempt, and enforce policy for thousands
-of users. The planner decides ahead of time and hands its result to them (`--emit-jobs`).
+of users. The planner decides ahead of time and hands its result to them
+(`--export slurm` or `--export kueue`, or `POST /v1/export` on the planning service).
 
 Everything below can be reproduced with:
 
@@ -23,60 +24,59 @@ python -m gpusched.planner_suite          # the 20-level difficulty suite
 python -m unittest tests.test_planner     # includes "planner beats production policies"
 ```
 
-## 1. What each tool decides
+## 1. Comparison with existing tools
 
-| Tool | Kind | Decides | Leaves to the user |
-|---|---|---|---|
-| **This planner** | offline planner + simulator + verifier | GPU count and shape per job, GPU type (pool), order, placement policy, blocking mode | running the jobs |
-| **Slurm** | HPC batch scheduler | when and where each job runs: priority, EASY/conservative backfill, topology, dependencies, partitions | how many GPUs to ask for, which partition |
-| **Kubernetes + Kueue** | job admission and quota layer | when a job is admitted: quotas, cohort borrowing, preemption, fallback between GPU flavours, topology-aware placement | how many GPUs to ask for |
-| **Volcano** | batch scheduler for Kubernetes | gang scheduling, queues, fair share, backfill, network-topology-aware placement, job flows | how many GPUs to ask for |
-| **Run:ai** (NVIDIA) | commercial GPU orchestration | quotas, fair share, preemption, fractional GPUs, inference autoscaling | job sizes for training |
-| **Ray** | distributed compute framework | task and actor placement (placement groups), autoscaling of nodes | job sizes, deadlines |
-| **Research schedulers** (Tiresias, Gavel, Pollux, Sia, ElasticFlow) | algorithms from papers, some with prototypes | Tiresias: order without knowing durations. Gavel and Sia: GPU-type allocation by throughput. Pollux: GPUs and batch size online. ElasticFlow: deadline-aware elastic sizing | integration into a production stack |
+✓ = built in, ◐ = partial or through an add-on, ✗ = not provided. Entries for the other tools come
+from their public documentation as of late 2026, to the best of our knowledge; check the version
+you run. "Research" means published schedulers with prototypes (Tiresias, Gavel, Pollux, Sia,
+ElasticFlow), not products.
 
-The planner's niche is the left half of the problem that the production tools leave to the user:
-*what to ask for*.
-
-## 2. Capability comparison
-
-✓ = built in, ◐ = partial or via an add-on, ✗ = not provided. Entries for other tools are from
-their public documentation as of late 2026, to the best of our knowledge. Check the version you run.
-
-| Capability | Planner | Slurm | Kueue | Volcano | Run:ai | Ray | Research |
+| | gpusched planner | Slurm | Kubernetes + Kueue | Volcano | Run:ai (NVIDIA) | Ray | Research |
 |---|---|---|---|---|---|---|---|
-| Size a job from params, tokens, QPS, memory | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ◐ Pollux, ElasticFlow |
-| Choose GPU counts to meet deadlines | ✓ | ✗ ¹ | ✗ | ✗ | ✗ | ✗ | ✓ ElasticFlow |
-| Choose GPU type by price × speed | ✓ | ✗ | ◐ ² | ✗ | ✗ | ✗ | ✓ Gavel, Sia |
-| Gang (all-or-nothing) scheduling | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ ³ | ✓ |
+| **What it is** | offline planner + simulator + verifier, with an API | HPC batch scheduler | job admission and quota layer for Kubernetes | batch scheduler for Kubernetes | commercial GPU orchestration | distributed compute framework | algorithms from papers |
+| **Decides** | job size, GPU type, order, placement policy | when and where jobs run | when jobs are admitted, and on which flavour | when and where pods run | quotas, fair share, placement | task and actor placement | GPU share or size per job |
+| **Leaves to the user** | running the jobs | job sizes, partition | job sizes | job sizes | training job sizes | sizes, deadlines | production integration |
+| Sizes jobs from params, tokens, QPS, memory | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ◐ Pollux, ElasticFlow |
+| Resizes jobs to meet deadlines | ✓ | ✗ ¹ | ✗ | ✗ | ✗ | ✗ | ✓ ElasticFlow |
+| Picks GPU type by price × speed | ✓ | ✗ | ◐ ² | ✗ | ✗ | ✗ | ✓ Gavel, Sia |
+| Searches size, order and placement together | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ◐ |
+| Proves small plans optimal | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ◐ ³ |
+| Verifies every decision independently (24 rules) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| What-if and right-sizing of the cluster | ✓ | ◐ ⁴ | ✗ | ✗ | ✗ | ✗ | ◐ |
+| Gang (all-or-nothing) scheduling | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ ⁵ | ✓ |
 | Backfill | ✓ | ✓ | ✗ | ✓ | ◐ | ✗ | ✗ |
-| Team quotas with borrowing | ✓ | ◐ ⁴ | ✓ | ✓ | ✓ | ✗ | ◐ |
+| Team quotas with borrowing | ✓ | ◐ ⁶ | ✓ | ✓ | ✓ | ✗ | ◐ |
 | Topology-aware placement | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ◐ |
-| Job dependencies | ✓ | ✓ | ◐ ⁵ | ✓ ⁶ | ◐ | ✓ | ✗ |
 | Mixed GPU fleets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ Gavel, Sia |
-| Inference replicas sized from QPS | ✓ | ✗ | ✗ | ✗ | ◐ ⁷ | ◐ ⁷ | ✗ |
-| Plan is provably optimal (small problems) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ◐ ⁸ |
-| Every decision independently verified | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| What-if and right-sizing of the cluster | ✓ | ◐ ⁹ | ✗ | ✗ | ✗ | ✗ | ◐ |
+| Job dependencies | ✓ | ✓ | ◐ ⁷ | ✓ ⁸ | ◐ | ✓ | ✗ |
+| Inference replicas sized from a QPS target | ✓ | ✗ | ✗ | ✗ | ◐ ⁹ | ◐ ⁹ | ✗ |
+| Re-plans from live state (running jobs, failed nodes) | ✓ ¹⁰ | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ Pollux |
 | Preemption and migration while running | ✗ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ Pollux |
-| Runs real jobs, reacts to failures | ✗ ¹⁰ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ |
-| Scales to thousands of jobs a minute | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ |
+| Runs real jobs and recovers from failures | ✗ ¹¹ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ |
+| Scale | ~600 workloads on 1,024 GPUs per minute of planning | production HPC centres | production Kubernetes fleets | production Kubernetes fleets | production fleets | production fleets | prototypes |
+| Integration | HTTP API; exports Slurm scripts and Kueue manifests | CLI, REST | Kubernetes API | Kubernetes API | UI, API, CLI | Python API | none |
+| Deadline result in our benchmark ¹² | **1,290 h** weighted lateness | 3,263 h (FIFO + backfill) | ≈ 2,835 h (priority + backfill) | ≈ 3,263 h (FIFO + backfill) | not modelled | not modelled | not modelled |
 
 1. Slurm's `--deadline` rejects or cancels a job that cannot finish in time. It does not resize the
    job or reorder the queue to make the deadline.
 2. Kueue falls back to the next ResourceFlavor when one is full, in the order listed. It does not
    compare price per unit of work.
-3. Ray placement groups reserve bundles together, but there is no cluster-wide gang queue.
-4. Slurm uses QOS, fair share and partitions rather than borrowable quotas.
-5. Kueue has no dependencies of its own; they come from workflow tools (Argo, Kubeflow Pipelines).
-6. Volcano JobFlow.
-7. Reactive autoscaling on load, not sizing from a throughput target before deployment.
-8. Gavel solves an LP for allocation shares; it gives no optimality proof for the complete schedule.
-9. Slurm can be simulated with external projects, not built in.
-10. This project has a separate live controller and real-GPU backend (`docs/real-backend.md`); the
-    planner itself only plans.
+3. Gavel solves an LP for allocation shares; it gives no optimality proof for the complete schedule.
+4. Slurm can be simulated with external projects; it is not built in.
+5. Ray placement groups reserve bundles together, but there is no cluster-wide gang queue.
+6. Slurm uses QOS, fair share and partitions rather than borrowable quotas.
+7. Kueue has no dependencies of its own; they come from workflow tools (Argo, Kubeflow Pipelines).
+8. Volcano JobFlow.
+9. Reactive autoscaling on load, not sizing from a throughput target before deployment.
+10. From a description of the current state (`running`, `cluster.unavailable_nodes`) and on a rolling
+    horizon (`gpusched.replan`). The planner re-plans; the scheduler it exports to executes.
+11. This project has a separate live controller and real-GPU backend (`docs/real-backend.md`); the
+    planner itself plans and hands its plan over.
+12. 40 random workload sets, section 2. The Slurm, Kueue and Volcano cells are the matching
+    *policy* (FIFO + EASY backfill; priority order with backfill) run in our simulator at sensible
+    user-requested sizes, not the products themselves.
 
-## 3. Benchmark: planner vs production-style policies
+## 2. Benchmark: planner vs production-style policies
 
 **Setup.** `planner_bench.random_description` draws 40 random workload sets: 2–6 nodes of
 8 H100s with NVSwitch, NVLink quads or PCIe, and 8–16 workloads each. The mix is elastic training,
@@ -111,7 +111,7 @@ packs jobs so that fewer GPUs sit stranded. In scheduling terms it searches the 
 (shape, order, placement, blocking), while a production queue works on a fixed shape and a fixed
 policy.
 
-## 4. Benchmark: planner vs the optimum
+## 3. Benchmark: planner vs the optimum
 
 On 33 random *small* descriptions (3–5 workloads, 1–2 nodes, tight deadlines) every allocation
 can be enumerated: every shape × every priority order × 4 placement policies × 3 blocking modes.
@@ -126,7 +126,7 @@ tries them all, and the plan it prints is optimal within its model. The header s
 20-level suite that covers levels 1–11 and 15. The one miss above has 46,000 allocations, more
 than the exact limit, so it was searched heuristically. Raise `--exact-limit` to cover it.
 
-## 5. What changed in this version, and why
+## 4. What changed in this version, and why
 
 | Change | Why | Effect |
 |---|---|---|
@@ -139,11 +139,12 @@ than the exact limit, so it was searched heuristically. Raise `--exact-limit` to
 | **Dependencies** (`after`) | pipelines (train → eval → fine-tune) are the norm | dependent jobs are held until every dependency finishes; cycles are rejected; a new verifier rule, `dependency` |
 | **`planner_bench`** | "better" needs evidence on instances we did not write | the tables above; a unit test keeps the planner ahead of the policies |
 
-## 6. Where the others are better, and how to combine them
+## 5. Where the others are better, and how to combine them
 
 - **Running the cluster.** Slurm, Kueue, Volcano and Run:ai handle failures, preemption, new
   arrivals and thousands of users. Use the planner to decide sizes, GPU types and order. Then
-  submit with those sizes: `--emit-jobs` writes them, and `--plan-json` gives the order and pools.
+  submit the plan with `--export slurm` (sbatch scripts and a dependency-chained `submit.sh`) or
+  `--export kueue` (flavours, queues, priority classes and suspended Jobs).
   Use priorities in the real scheduler to keep the planned order.
 - **Measured scaling.** Pollux and Sia learn each job's real scaling while it runs. The planner
   uses Amdahl plus link penalties. Feed it measured numbers (`gpus` + `hours`, or
@@ -152,7 +153,7 @@ than the exact limit, so it was searched heuristically. Raise `--exact-limit` to
   optimality. The gap column of the suite bounds how far off the makespan can be.
 - **Uncertainty.** The plan assumes the given durations. Re-plan when reality diverges.
 
-## 7. Rationale for the design
+## 6. Rationale for the design
 
 - **Plan the sizes, not just the queue.** On fixed shapes even the best ordering policy left 2.2×
   the lateness of a planner that may resize jobs. Size is the bigger lever.
