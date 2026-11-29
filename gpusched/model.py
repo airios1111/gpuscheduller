@@ -321,11 +321,14 @@ class IndexedCluster(Cluster):
 
     def release(self, job_id: str) -> int:
         cells = self._held.pop(job_id, [])
+        by_node: dict = {}
         for n, g in cells:
             if self.owner[n][g] == job_id:
                 self.owner[n][g] = None
-                before = len(self._free[n])
-                self._free[n].add(g)
-                self._move(n, before, before + 1)
+                by_node.setdefault(n, []).append(g)
+        for n, gs in by_node.items():  # one bucket move per node, not per GPU
+            before = len(self._free[n])
+            self._free[n].update(gs)
+            self._move(n, before, len(self._free[n]))
         self._free_total += len(cells)
         return len(cells)

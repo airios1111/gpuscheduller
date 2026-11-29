@@ -3,7 +3,7 @@
 **Short answer.** For one question, *given a known set of training, inference and batch
 workloads with deadlines, what size should each job be, in what order, on which GPUs and nodes?*,
 the planner beats every production-style scheduling policy we modelled. In a seeded benchmark of
-40 random workload sets it produced a better plan than all five policies on all 40, with 54% less
+40 random workload sets its plan was at least as good as all five policies on all 40, with 63% less
 weighted lateness than the best of them. It is also the only tool here that:
 
 - sizes jobs from a model description;
@@ -51,11 +51,11 @@ ElasticFlow), not products.
 | Job dependencies | ✓ | ✓ | ◐ ⁷ | ✓ ⁸ | ◐ | ✓ | ✗ |
 | Inference replicas sized from a QPS target | ✓ | ✗ | ✗ | ✗ | ◐ ⁹ | ◐ ⁹ | ✗ |
 | Re-plans from live state (running jobs, failed nodes) | ✓ ¹⁰ | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ Pollux |
-| Preemption and migration while running | ✗ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ Pollux |
+| Preemption and migration while running | ◐ ¹³ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ Pollux |
 | Runs real jobs and recovers from failures | ✗ ¹¹ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ |
 | Scale | ~600 workloads on 1,024 GPUs per minute of planning | production HPC centres | production Kubernetes fleets | production Kubernetes fleets | production fleets | production fleets | prototypes |
 | Integration | HTTP API; exports Slurm scripts and Kueue manifests | CLI, REST | Kubernetes API | Kubernetes API | UI, API, CLI | Python API | none |
-| Deadline result in our benchmark ¹² | **1,290 h** weighted lateness | 3,263 h (FIFO + backfill) | ≈ 2,835 h (priority + backfill) | ≈ 3,263 h (FIFO + backfill) | not modelled | not modelled | not modelled |
+| Deadline result in our benchmark ¹² | **861 h** weighted lateness | 3,263 h (FIFO + backfill) | ≈ 2,322 h (priority + backfill) | ≈ 3,263 h (FIFO + backfill) | not modelled | not modelled | not modelled |
 
 1. Slurm's `--deadline` rejects or cancels a job that cannot finish in time. It does not resize the
    job or reorder the queue to make the deadline.
@@ -68,13 +68,18 @@ ElasticFlow), not products.
 7. Kueue has no dependencies of its own; they come from workflow tools (Argo, Kubeflow Pipelines).
 8. Volcano JobFlow.
 9. Reactive autoscaling on load, not sizing from a throughput target before deployment.
-10. From a description of the current state (`running`, `cluster.unavailable_nodes`) and on a rolling
-    horizon (`gpusched.replan`). The planner re-plans; the scheduler it exports to executes.
+10. `gpuplan-sync` reads running GPU jobs and unavailable nodes from Slurm (`squeue`, `sinfo`) or
+    Kubernetes (`kubectl get pods/nodes`), builds the description of now and re-plans, optionally
+    every N seconds; `gpusched.replan` advances a previous plan instead. The planner re-plans; the
+    scheduler it exports to executes.
 11. This project has a separate live controller and real-GPU backend (`docs/real-backend.md`); the
     planner itself plans and hands its plan over.
 12. 40 random workload sets, section 2. The Slurm, Kueue and Volcano cells are the matching
     *policy* (FIFO + EASY backfill; priority order with backfill) run in our simulator at sensible
     user-requested sizes, not the products themselves.
+13. A running job given `resize` (checkpoint time, GPU range) may be checkpointed at the start of a
+    plan and restarted at another size; the exported scripts say to checkpoint and stop it first.
+    Nothing is preempted part-way through a plan.
 
 ## 2. Benchmark: planner vs production-style policies
 
@@ -89,21 +94,28 @@ costs at most 25% more GPU-hours than the narrowest, capped to what fits beside 
 |---|---|---|---|---|---|
 | FIFO, strict (no backfill) | 167 | 4,847 | 19.4 | 43.5 | 29,849 |
 | FIFO + EASY backfill (Slurm's default) | 140 | 3,263 | 14.9 | 39.0 | 29,849 |
-| Priority + backfill (Slurm multifactor, Kueue priority) | 137 | 2,835 | 13.9 | 38.5 | 29,849 |
-| Earliest deadline first + backfill | 132 | 2,821 | 14.8 | 38.9 | 29,849 |
-| Shortest job first + backfill | 128 | 2,991 | 13.4 | 39.3 | 29,849 |
-| **Planner** (budget 300, ~3 s each) | **95** | **1,290** | **12.1** | **34.8** | 30,784 |
-| Planner, budget 900 (~6 s each) | 91 | 1,206 | 12.1 | n/a | n/a |
+| Priority + backfill (Slurm multifactor, Kueue priority) | 132 | 2,322 | 13.2 | 38.8 | 29,849 |
+| Earliest deadline first + backfill | 123 | 2,302 | 15.4 | 37.9 | 29,849 |
+| Shortest job first + backfill | 106 | 2,626 | 11.3 | 40.1 | 29,849 |
+| **Planner** (budget 300, ~5 s each) | **77** | **861** | 11.9 | **32.6** | 31,972 |
 
-The planner's plan was better than all five policies on **all 40** instances. Against the best
-policy for each metric it had:
+The planner's plan was at least as good as all five policies on **all 40** instances (the
+policies' own allocations are among its starting points, so it can never do worse). Against the
+best policy for each metric it had:
 
-- 54% less weighted lateness;
-- 26% fewer misses;
-- 10% lower mean completion;
-- 10% shorter makespan;
-- 3% more GPU-hours: wider shapes scale below 100%, and it pays that only where a deadline or
+- 63% less weighted lateness;
+- 27% fewer misses;
+- 14% shorter makespan;
+- 6% *higher* mean completion than shortest-job-first, which is best on that metric, but lower than
+  the other four: under the deadlines objective lateness comes first;
+- 7% more GPU-hours: wider shapes scale below 100%, and it pays that only where a deadline or
   the objective gains.
+
+**Queue semantics.** All plans and policies above are simulated with pending jobs ranked by
+priority whenever they were submitted, as Slurm and Kueue rank them; FIFO policies rank by
+submission time. Earlier versions of this benchmark sorted the queue by submission time first, so a
+planned priority order only broke ties between jobs submitted together: those numbers (planner
+1,290 h, best policy 2,821 h) are not comparable with these.
 
 **Why it wins.** The policies differ only in *order*. The planner also changes the *sizes*. It
 widens a job that would otherwise miss its deadline, narrows one with slack to make room, and
@@ -118,8 +130,9 @@ can be enumerated: every shape × every priority order × 4 placement policies �
 
 | | Optimal on | Mean score gap | Worst gap |
 |---|---|---|---|
-| Planner before this version | 30 / 33 | 41% | 1,350% |
-| **Planner now** | **32 / 33** | **2.9%** | 94% |
+| Planner, two versions ago (arrival-sorted queue) | 30 / 33 | 41% | 1,350% |
+| Planner, previous version (arrival-sorted queue) | 32 / 33 | 2.9% | 94% |
+| **Planner now** (priority-ranked queue; 27 instances small enough to enumerate) | **26 / 27** | **0.3%** | 8% |
 
 When the decision space has at most 10,000 allocations, the planner now runs **exact mode**: it
 tries them all, and the plan it prints is optimal within its model. The header says so. In the
@@ -138,6 +151,16 @@ than the exact limit, so it was searched heuristically. Raise `--exact-limit` to
 | **Mixed GPU pools** (`cluster.pools`, workload `pool`) | real fleets mix GPU generations at different prices | each job sized per GPU type; the cost objective weighs price against speed; pods never span pools; the verifier checks pool pins |
 | **Dependencies** (`after`) | pipelines (train → eval → fine-tune) are the norm | dependent jobs are held until every dependency finishes; cycles are rejected; a new verifier rule, `dependency` |
 | **`planner_bench`** | "better" needs evidence on instances we did not write | the tables above; a unit test keeps the planner ahead of the policies |
+| **Priority-ranked queue** (simulator order `rank`) | real schedulers rank pending jobs by priority, not by submission time | a planned order now applies to jobs submitted at different times; the verifier checks it |
+| **Policies as seeds** | a plan should never lose to the policy it replaces | at least as good as every policy on 40/40 |
+| **Calibration** (`gpusched.calibrate`, `--calibration`) | sizing was first-order only | measured MFU per method from finished runs (JSON, CSV or `sacct`) |
+| **Live sync** (`gpuplan-sync`) | re-planning needed a hand-written description of now | reads Slurm or Kubernetes, re-plans and exports, optionally on a timer |
+| **Deadline risk** (`--risk N`) | a plan assumed exact run times | P(meet) and p50/p90 finish per workload under run-time scatter |
+| **Checkpoint and resize** (running `resize`) | a running job could only be kept as it was | the planner may restart it wider to meet a deadline |
+| **MIG pools** (`mig_profile`) | small jobs wasted whole GPUs | a pool of MIG instances with proportional compute and bandwidth |
+| **Serving targets** (`latency_slo_ms`, `qps_profile`) | services were sized for one average load | batch capped by per-token latency; extra replicas at daily peaks, and plans keep room for them |
+| **Trace replay** (`gpusched.traces`) | random instances only | replay windows of Helios-format, Alibaba PAI or Philly traces against the policies |
+| **Faster backfill; parallel search; split by pool** | large clusters | evaluations about 2× faster on 300 workloads (identical results); `--workers` and `--split pool` (see below) |
 
 ## 5. Where the others are better, and how to combine them
 
@@ -167,3 +190,31 @@ than the exact limit, so it was searched heuristically. Raise `--exact-limit` to
   not hidden.
 - **Prove it where you can.** Exhaustive search for small problems turns "probably good" into
   "optimal within the model". The benchmark measures the heuristic against that optimum.
+
+## 5. Real traces and large clusters
+
+**Trace replay.** `python -m gpusched.traces TRACE --format generic|pai|philly --nodes N --jobs K`
+takes K jobs from a real trace (submit time, GPUs, run time), gives each a deadline of submit +
+slack × run time (traces have none), and compares the planner with the five policies, each at the
+GPU count the job asked for. `--elastic` also lets the planner resize multi-GPU jobs. No trace is
+shipped with the repository. On a *synthetic* trace in the Helios format (60 jobs, 32 GPUs, made for
+the unit test, so not evidence about any real cluster) the planner had 16.1 h of weighted lateness
+against 21.2 h for the best policy.
+
+**Large clusters.** On 300 workloads over two pools of 192 GPUs (0.19 s per evaluation), with a
+60-second limit:
+
+| Search | Weighted lateness (h) | Misses | Evaluations |
+|---|---|---|---|
+| Best policy (EDF + backfill) | 14,845 | 195 | 1 |
+| One search | 7,721–7,764 (two runs) | 123–126 | ~400 |
+| `--workers 4` | 7,756 | 131 | 1,200 |
+| `--workers 8` | 7,779 | 123 | 1,630 |
+| `--split pool` | 7,977 | 133 | 1,400 |
+
+Parallel search shares the seed allocations among processes and runs a local search from a
+different top seed in each. It evaluates three to four times as many plans, but on this instance
+no variant beat a single search by more than the run-to-run noise. At this size the local search,
+not the number of evaluations, limits the result. All variants roughly halve the best policy's
+lateness.
+

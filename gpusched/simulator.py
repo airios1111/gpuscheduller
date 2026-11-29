@@ -377,18 +377,29 @@ class Simulator:
         """EASY backfill: start the first later job that fits now without delaying the head job's
         reserved start (the shadow time, when enough running jobs will have ended for it to fit)."""
         pol = self.sched.placement
-        ends = sorted(((self._est_end(r, t), r.id) for r in self.running.values()))
-        at_shadow = self.cluster.clone()  # the cluster as it will be at the shadow time
-        shadow = math.inf
-        for i, (end, rid) in enumerate(ends):
-            at_shadow.release(rid)
-            if place_job(at_shadow, head.job, pol) is not None:
-                shadow = end
-                for end2, rid2 in ends[i + 1:]:  # jobs ending at the same moment are gone too
-                    if end2 > shadow + EPS:
-                        break
-                    at_shadow.release(rid2)
-                break
+        key = (head.id, t, frozenset(self.running))
+        cached = getattr(self, "_shadow_cache", None)
+        if cached is not None and cached[0] == key:
+            # Same head, same moment, and only jobs backfilled by this pass started since: those were
+            # checked not to delay the head, so its shadow time and the cluster then are unchanged
+            # (a backfilled job still running at the shadow time was added to at_shadow below).
+            _, shadow, at_shadow = cached
+        else:
+            ends = sorted(((self._est_end(r, t), r.id) for r in self.running.values()))
+            at_shadow = self.cluster.clone()  # the cluster as it will be at the shadow time
+            shadow = math.inf
+            need = head.job.total_gpus
+            for i, (end, rid) in enumerate(ends):
+                at_shadow.release(rid)
+                if at_shadow.free_total < need:
+                    continue  # cannot fit yet: skip the placement attempt
+                if place_job(at_shadow, head.job, pol) is not None:
+                    shadow = end
+                    for end2, rid2 in ends[i + 1:]:  # jobs ending at the same moment are gone too
+                        if end2 > shadow + EPS:
+                            break
+                        at_shadow.release(rid2)
+                    break
         room: dict = {}  # (gpus per pod, pool) -> how many such pods fit right now
 
         def fits_now(job) -> bool:
@@ -409,11 +420,13 @@ class Simulator:
                 # c is still running at the shadow time: the head job must fit beside it.
                 at_shadow.allocate(c.id, p)
                 ok = place_job(at_shadow, head.job, pol) is not None
-                at_shadow.release(c.id)
                 if not ok:
+                    at_shadow.release(c.id)
                     continue  # would delay the head job's reservation
             self._start(c, p, t, events, how=f"backfilled (ahead of {head.id})")
+            self._shadow_cache = ((head.id, t, frozenset(self.running)), shadow, at_shadow)
             return True
+        self._shadow_cache = None
         return False
 
     # ------------------------------------------------------ pod-by-pod mode

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -1172,7 +1173,7 @@ def _seed_candidates(spec: PlanSpec, prioritised: bool) -> list:
 
 def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True,
              exact_limit: int = EXACT_LIMIT, time_limit: Optional[float] = None,
-             extra_seeds: Optional[list] = None) -> Plan:
+             extra_seeds: Optional[list] = None, default_seeds: bool = True, workers: int = 1) -> Plan:
     """Search allocations for `spec` and return the best plan found (deterministic for a seed).
 
     Seeds (shape rule x priority order x scheduler setting) give a starting set; an iterated local
@@ -1182,7 +1183,15 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
     `time_limit` (seconds) bounds the whole search, for large clusters: seeds are then tried most
     promising first, at most 40% of the time goes to seeds, and the search stops when time runs out.
     The best plan found so far is always returned (never worse than the naive baseline). With a time
-    limit the result depends on machine speed; without one it is fully deterministic."""
+    limit the result depends on machine speed; without one it is fully deterministic.
+
+    `workers` > 1 runs that many independent searches in parallel processes (gpusched.parallel) and
+    keeps the best; `default_seeds=False` starts only from the naive plan and `extra_seeds`."""
+    if workers > 1:
+        from .parallel import optimize_parallel
+
+        return optimize_parallel(spec, workers, budget=budget, seed=seed, verify=verify, exact_limit=exact_limit,
+                                 time_limit=time_limit, extra_seeds=extra_seeds)
     t0 = time.perf_counter()
     deadline = None if time_limit is None else t0 + time_limit
 
@@ -1205,7 +1214,7 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
     best_c, best_o, best_name = naive, baseline, "naive baseline"  # so a plan is never worse than the baseline
     seeds = [(baseline.score, naive)]
     named = [(f"given seed {k + 1}", c) for k, c in enumerate(extra_seeds or [])]
-    for name, c in named + _seed_candidates(spec, prioritised=deadline is not None):
+    for name, c in named + (_seed_candidates(spec, prioritised=deadline is not None) if default_seeds else []):
         if out_of_time(0.4) and len(seeds) > 1:
             break
         o = ev(c)
@@ -1267,6 +1276,12 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         elif stall >= patience:
             cur_c, cur_o, stall = best_c, best_o, 0
 
+    return finish(spec, best_c, best_o, baseline, best_name, len(cache), t0, trace, exact, verify)
+
+
+def finish(spec: PlanSpec, best_c: Candidate, best_o: Outcome, baseline: Outcome, name: str, evaluations: int,
+           t0: float, trace: list, exact: bool, verify: bool = True) -> Plan:
+    """The Plan for a chosen candidate: replayed under the independent verifier when `verify`."""
     if verify:
         from .verify import audited_simulate
 
@@ -1276,7 +1291,7 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         from .verify import Report
 
         report = Report("not verified")
-    return Plan(spec, best_c, best_o, baseline, best_name, len(cache), time.perf_counter() - t0, report, trace, exact)
+    return Plan(spec, best_c, best_o, baseline, name, evaluations, time.perf_counter() - t0, report, trace, exact)
 
 
 def right_size(spec: PlanSpec, budget: int = 150, seed: int = 0, max_nodes: Optional[int] = None) -> tuple:
@@ -1413,6 +1428,10 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
     p.add_argument("--right-size", action="store_true", help="find the smallest cluster that meets every deadline")
     p.add_argument("--plan-json", metavar="OUT", help="write the plan as JSON")
     p.add_argument("--emit-jobs", metavar="OUT", help="write the planned jobs for `main.py --cli --jobs`")
+    p.add_argument("--workers", type=int, default=1,
+                   help="independent searches in parallel processes (default 1); 0 = one per CPU")
+    p.add_argument("--split", choices=("pool",),
+                   help="plan each GPU pool on its own (in parallel), then merge and polish: for large clusters")
     p.add_argument("--risk", type=int, metavar="N",
                    help="re-run the plan N times with uncertain run times; report deadline probabilities")
     p.add_argument("--calibration", metavar="FILE",
@@ -1446,7 +1465,13 @@ def run(spec_path: str, args) -> int:
             print("error: no cluster size can hold these workloads", file=sys.stderr)
             return 2
     else:
-        plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit, time_limit=args.time_limit)
+        if getattr(args, "split", None):
+            from .parallel import optimize_split
+
+            plan = optimize_split(spec, args.budget, args.seed, time_limit=args.time_limit, workers=args.workers)
+        else:
+            plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit, time_limit=args.time_limit,
+                            workers=args.workers if args.workers != 0 else (os.cpu_count() or 1))
     print(render(plan))
     if getattr(args, "risk", None):
         from . import risk

@@ -122,6 +122,31 @@ the resulting shapes; a shape never spans pools. Times you measured yourself (`g
 them by peak TFLOP/s. With prices, the `cost` objective minimises money, so a slower, cheaper
 pool wins only when it is cheaper per unit of work. See `examples/mixed-pools.json`.
 
+## More description keys
+
+| Key | Where | What it does |
+|---|---|---|
+| `planning.mfu` | planning | measured MFU: one number, or `{"full": .., "lora": .., "qlora": .., "default": ..}`; written by `python -m gpusched.calibrate` and applied with `--calibration FILE` |
+| `planning.duration_cv` | planning | spread of real run times around the estimates (default 0.2), for `--risk N` |
+| `planning.horizon_h` | planning | hours over which daily `qps_profile` windows repeat (default 24) |
+| `node_names` | cluster or pool | real hostnames, one per node in order, so `gpuplan-sync` can map Slurm or Kubernetes nodes to `n0`, `n1`, ... |
+| `mig_profile` | cluster or pool | split every GPU into MIG instances of this profile (`1g.10gb`, `2g.20gb`, `3g.40gb`, `4g.40gb`, `7g.80gb` on 80 GB A100/H100; the 40 GB set on A100 40 GB). Each instance is planned as a GPU with its share of compute and bandwidth |
+| `resize` | running entry | `{checkpoint_h, min_gpus, max_gpus, parallel_fraction}`: the job may be checkpointed now and restarted at another size; its remaining work is kept and `checkpoint_h` added |
+| `checkpoint_h` | training | when `gpuplan-sync` finds this workload running, it becomes resizable with this checkpoint time |
+| `latency_slo_ms` | inference | per-token latency target. A decode step reads the weights and each sequence's KV cache, so the target caps the batch per replica; wider tensor parallelism is offered |
+| `qps_profile` | inference | `[{"from_h": 9, "to_h": 18, "qps": 40}]`, hours of the day, repeated daily: extra replicas start at each peak, ranked with the service, and every hour they start late counts as lateness, so plans keep room for them |
+
+Example: [`examples/serving-peaks.json`](../examples/serving-peaks.json).
+
+**More command-line options.** `--risk N` re-runs the plan N times with uncertain run times and
+prints each workload's probability of meeting its deadline. `--workers N` searches with N processes
+(0: one per CPU). `--split pool` plans each pool separately, then merges and polishes, when no
+workload or dependency crosses pools. `python -m gpusched.timeline plan.json` draws a plan
+(`--plan-json` output) as an HTML timeline.
+
+**Queue order.** Plans are simulated with pending jobs ranked by the planned priority order,
+whenever they were submitted (simulator order `rank`), as Slurm and Kueue rank by priority.
+
 ## Reading the output
 
 ```
@@ -187,20 +212,21 @@ Kubernetes/Kueue, Volcano, Run:ai, Ray and research schedulers, is in
 1. **Against production-style policies** that run each job at a sensible user-requested size
    (its scaling knee, capped to what fits) in a fixed order: FIFO, FIFO with EASY backfill
    (Slurm's default behaviour), priority, earliest deadline first and shortest job first, the last
-   three with backfill. On 40 random medium descriptions the planner had **54% less weighted
-   lateness** than the best of them (1,290 h vs 2,821 h), 26% fewer deadline misses (95 vs 128),
-   10% lower mean completion and 10% shorter makespan, for 3% more GPU-hours. It produced a
-   better plan than every one of the five policies on all 40 instances.
-2. **Against the optimum.** On 33 small descriptions where every allocation can be enumerated,
-   the planner found the optimum on 32 (mean score gap 2.9%).
+   three with backfill. On 40 random medium descriptions the planner had **63% less weighted
+   lateness** than the best of them (861 h vs 2,302 h), 27% fewer deadline misses (77 vs 106) and
+   14% shorter makespan, for 7% more GPU-hours; its mean completion was 6% higher than
+   shortest-job-first's. It was at least as good as every policy on all 40 instances.
+2. **Against the optimum.** On 27 small descriptions where every allocation can be enumerated,
+   the planner found the optimum on 26 (mean score gap 0.3%).
 
 ## Limits of the model
 
 - **A shape never spans pools,** and right-sizing (`--right-size`) needs a single-pool cluster.
-- **No preemption or migration inside a plan.** A workload keeps its shape for its whole run.
+- **No preemption part-way through a plan.** A workload keeps its shape for its whole run. A job
+  that is already running may be checkpointed and resized at the start of a plan (`resize`).
 - **A plan, not a running scheduler.** The planner decides ahead of time for a known set of
   workloads; it does not react to failures or new arrivals while the plan runs. Re-plan, or hand
   the result to a running scheduler (`--emit-jobs`).
 - **Rough sizing.** The figures are first-order estimates (MFU, Amdahl, bandwidth-bound
-  decode). To pin a shape to measured numbers, give `gpus` + `hours`, or `gpu_hours` +
-  `parallel_fraction`.
+  decode). Calibrate MFU from your job history (`gpusched.calibrate`), or pin a shape to measured
+  numbers with `gpus` + `hours`, or `gpu_hours` + `parallel_fraction`.

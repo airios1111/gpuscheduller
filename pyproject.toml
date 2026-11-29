@@ -17,6 +17,8 @@ gpuplan-serve = "gpusched.plan_service:main"
 gpuplan-replan = "gpusched.replan:main"
 gpuplan-sync = "gpusched.connectors:main"
 gpuplan-calibrate = "gpusched.calibrate:main"
+gpuplan-traces = "gpusched.traces:main"
+gpuplan-timeline = "gpusched.timeline:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "gpusched.__version__"}

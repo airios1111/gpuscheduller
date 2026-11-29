@@ -318,3 +318,51 @@ class TestServing(unittest.TestCase):
         self.assertEqual([b[:2] for b in s.workloads[0].shapes[0].bursts], [(9.0, 8.0), (33.0, 8.0), (57.0, 3.0)])
         with self.assertRaises(P.SpecError):
             spec([{"name": "c", "kind": "inference", "params_b": 8, "qps_profile": [{"from_h": 9, "to_h": 30, "qps": 1}]}])
+
+
+def _two_pools(n=24, seed=1):
+    import random
+
+    r = random.Random(seed)
+    pools = [{"name": "h100", "nodes": 4, "gpus_per_node": 8, "gpu": "H100-80GB"},
+             {"name": "a100", "nodes": 4, "gpus_per_node": 8, "gpu": "A100-80GB"}]
+    ws = []
+    for k in range(n):
+        sub = round(r.uniform(0, 8), 1)
+        ws.append({"name": f"t{k}", "kind": "training", "gpu_hours": r.choice([8, 16, 32, 64]), "max_gpus": 16,
+                   "pool": r.choice(["h100", "a100"]), "submit_h": sub, "deadline_h": round(sub + r.uniform(3, 12), 1)})
+    return {"cluster": {"pools": pools}, "workloads": ws}
+
+
+class TestParallel(unittest.TestCase):
+    def test_parallel_search(self):
+        spec = P.parse_spec(_two_pools())
+        plan = P.optimize(spec, 40, time_limit=8, workers=2)
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        self.assertIn("parallel search", plan.seed_name)
+        best_policy = min(P.evaluate(spec, c).score for c in P.policy_candidates(spec).values())
+        self.assertLessEqual(plan.best.score, best_policy + 1e-6)
+
+    def test_split_by_pool(self):
+        from gpusched import parallel
+
+        spec = P.parse_spec(_two_pools())
+        self.assertEqual(sorted(parallel.pool_groups(spec)), ["a100", "h100"])
+        plan = parallel.optimize_split(spec, 60, workers=2)
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        self.assertIn("split by pool", plan.seed_name)
+        d = _two_pools()
+        del d["workloads"][0]["pool"]  # may run on either pool: no clean split
+        self.assertIsNone(parallel.pool_groups(P.parse_spec(d)))
+
+    def test_release_keeps_index_consistent(self):
+        from gpusched.model import ClusterConfig, Cluster, IndexedCluster
+
+        c = IndexedCluster(Cluster.build(ClusterConfig(3, 8, "nvswitch", 1)).specs)
+        c.allocate("a", [(0, (0, 1, 2)), (1, (0, 1, 2, 3, 4, 5, 6, 7))])
+        c.allocate("b", [(0, (5,))])
+        c.release("a")
+        self.assertEqual(c.free_total, 23)
+        self.assertEqual([c.free_count(n) for n in range(3)], [7, 8, 8])
+        self.assertEqual(c.pod_capacity(8), 2)
+        self.assertEqual(c.best_node(7, "binpack"), 0)

@@ -1,14 +1,31 @@
-# The gpusched planning service on Kubernetes.
+# The gpusched planning service on Kubernetes, highly available.
 #
 #   docker build -t <registry>/gpusched-planner:1.0.0 . && docker push <registry>/gpusched-planner:1.0.0
 #   kubectl create namespace gpusched
 #   kubectl -n gpusched create secret generic gpusched-planner --from-literal=token="$(openssl rand -hex 32)"
 #   kubectl apply -f deploy/kubernetes/planner-service.yaml
 #
-# Clients call http://gpusched-planner.gpusched.svc:8070 with "Authorization: Bearer <token>".
-# Terminate TLS at your ingress or service mesh if the service is reached from outside the cluster.
-# Plans are CPU-bound: each replica runs at most --workers plans at once (here 2), so give it
-# about one CPU per worker and scale replicas for throughput.
+# Clients call http://gpusched-planner.gpusched.svc:8070 with "Authorization: Bearer <token>": the
+# static token (admin, for automation) or an OIDC token from your identity provider. Edit the
+# --oidc-* and --role-map arguments below for your issuer, audience and group names, or delete them
+# to use the static token only. Terminate TLS at your ingress or service mesh.
+#
+# High availability: replicas are stateless except for the plan store, which is a shared
+# ReadWriteMany volume (--store dir:/var/lib/gpusched/plans): any replica can serve any plan id, and
+# plans are immutable files written atomically, so no locking is needed. Replicas are spread over
+# nodes and zones; the PodDisruptionBudget keeps one serving during drains and upgrades.
+# Plans are CPU-bound: each replica runs at most --workers plans at once (here 2), so give it about
+# one CPU per worker and scale replicas for throughput.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gpusched-plans
+  namespace: gpusched
+spec:
+  accessModes: [ReadWriteMany]  # needs an RWX storage class (NFS, CephFS, EFS, Filestore, Azure Files)
+  resources:
+    requests: {storage: 5Gi}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,7 +33,10 @@ metadata:
   namespace: gpusched
   labels: {app: gpusched-planner}
 spec:
-  replicas: 2
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
   selector:
     matchLabels: {app: gpusched-planner}
   template:
@@ -30,13 +50,34 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {app: gpusched-planner}}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: gpusched-planner}}
+      terminationGracePeriodSeconds: 330  # lets a plan in progress (at most --max-time-limit) finish
       containers:
         - name: planner
           image: registry.example.com/gpusched-planner:1.0.0
           args: ["--workers", "2", "--time-limit", "30", "--max-time-limit", "300",
-                 "--max-workloads", "5000", "--audit-log", "/var/log/gpusched/audit.jsonl"]
+                 "--max-workloads", "5000", "--search-workers", "2",
+                 "--store", "dir:/var/lib/gpusched/plans",
+                 "--audit-log", "/var/lib/gpusched/audit/$(POD_NAME).jsonl",
+                 "--oidc-issuer", "https://idp.example.com/realms/ml",
+                 "--oidc-audience", "gpusched",
+                 "--oidc-jwks", "https://idp.example.com/realms/ml/protocol/openid-connect/certs",
+                 "--roles-claim", "groups",
+                 "--role-map", "ml-platform-admins=admin,ml-engineers=planner,ml-readers=viewer"]
           env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
             - name: GPUSCHED_TOKEN
               valueFrom:
                 secretKeyRef: {name: gpusched-planner, key: token}
@@ -56,15 +97,23 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           volumeMounts:
-            - {name: audit, mountPath: /var/log/gpusched}
+            - {name: plans, mountPath: /var/lib/gpusched}
             - {name: tmp, mountPath: /tmp}  # /v1/export writes its files to a temporary directory
       volumes:
-        # Replace with a PersistentVolumeClaim (or ship the file with your log collector) to keep
-        # the audit trail across restarts.
-        - name: audit
-          emptyDir: {}
+        - name: plans
+          persistentVolumeClaim: {claimName: gpusched-plans}  # plans/ and audit/ (one audit file per pod)
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
+      initContainers:
+        - name: dirs
+          image: registry.example.com/gpusched-planner:1.0.0
+          command: ["python", "-c", "import os; [os.makedirs(d, exist_ok=True) for d in ('/var/lib/gpusched/plans', '/var/lib/gpusched/audit')]"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: plans, mountPath: /var/lib/gpusched}
 ---
 apiVersion: v1
 kind: Service
@@ -82,6 +131,6 @@ metadata:
   name: gpusched-planner
   namespace: gpusched
 spec:
-  minAvailable: 1
+  minAvailable: 2
   selector:
     matchLabels: {app: gpusched-planner}

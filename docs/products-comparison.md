@@ -31,7 +31,7 @@ The products are strong at running jobs and weak at deciding job sizes; gpusched
 | Gang (all-or-nothing) scheduling | yes | yes | yes | yes | yes (placement groups) | per job | yes |
 | Backfill | yes | no | Volcano: yes | not documented | no | no | yes (EASY) |
 | Team quotas with borrowing | via fairshare, QOS | yes, with fair sharing | yes | yes, over-quota | with Kueue or KAI | no | yes |
-| Preemption while running | yes | yes (HyperPod checkpoints first) | yes | yes (reclaim) | partly | spot recovery | no: re-plan instead |
+| Preemption while running | yes | yes (HyperPod checkpoints first) | yes | yes (reclaim) | partly | spot recovery | plans checkpoint-and-resize of running jobs; the scheduler executes it |
 | Topology-aware placement | yes | yes (beta) | yes | bin-pack or spread | pack or spread | no | yes |
 | Mixed GPU types | yes (partitions, GRES) | yes (flavours) | yes | yes (node pools) | yes | yes, across clouds | yes (pools) |
 | Job dependencies | yes | via Argo or Kubeflow | Volcano: yes (JobFlow) | not documented | yes (task graph) | no | yes |
@@ -39,7 +39,7 @@ The products are strong at running jobs and weak at deciding job sizes; gpusched
 | Resizes jobs to meet deadlines | no (Slurm `--deadline` only cancels) | no | no | no | no | no | yes |
 | Picks the GPU type | partition order | flavour fallback order | no | no | no | **cheapest price** | price × speed against deadlines |
 | Proves small plans optimal; verifies every decision | no | no | no | no | no | no | yes (24 rules) |
-| Re-plans from live state | continuous scheduling | continuous admission | continuous | continuous | autoscaling | relaunch on preemption | rolling re-plan (`gpuplan-replan`) |
+| Re-plans from live state | continuous scheduling | continuous admission | continuous | continuous | autoscaling | relaunch on preemption | reads Slurm or Kubernetes state and re-plans on a timer (`gpuplan-sync`) |
 | Runs real jobs, recovers from failures | yes | yes | yes | yes | yes | yes | no: exports to Slurm or Kueue |
 | Production track record | decades, largest HPC centres | large Kubernetes fleets | large fleets | enterprise customers | large fleets | widely used | none yet |
 
@@ -55,25 +55,26 @@ The research schedulers (Pollux, Sia, ElasticFlow) are the closest ideas to gpus
 
 ## Evidence
 
-Against the queue policies these products use, at the job sizes a user would request, gpusched had 54% less weighted lateness than the best one on 40 random workload sets (16–48 H100s, 8–16 workloads each). It produced the best plan on every instance. Each policy ran in the same simulator; the products themselves were not run.
+Against the queue policies these products use, at the job sizes a user would request, gpusched had 63% less weighted lateness than the best one on 40 random workload sets (16–48 H100s, 8–16 workloads each). Its plan was at least as good on every instance. Each policy ran in the same simulator, with pending jobs ranked by priority as the products rank them; the products themselves were not run.
 
 | Policy (product that uses it) | Deadline misses | Weighted lateness (h) | Mean completion (h) | Makespan (h) |
 | --- | --- | --- | --- | --- |
 | FIFO, strict (Kueue StrictFIFO without borrowing) | 167 | 4,847 | 19.4 | 43.5 |
 | FIFO + EASY backfill (Slurm's default; LSF, PBS, Volcano backfill) | 140 | 3,263 | 14.9 | 39.0 |
-| Priority + backfill (Slurm multifactor, Kueue and Run:ai priority) | 137 | 2,835 | 13.9 | 38.5 |
-| Earliest deadline first + backfill | 132 | 2,821 | 14.8 | 38.9 |
-| Shortest job first + backfill | 128 | 2,991 | 13.4 | 39.3 |
-| **gpusched** (sizes chosen by the planner) | **95** | **1,290** | **12.1** | **34.8** |
+| Priority + backfill (Slurm multifactor, Kueue and Run:ai priority) | 132 | 2,322 | 13.2 | 38.8 |
+| Earliest deadline first + backfill | 123 | 2,302 | 15.4 | 37.9 |
+| Shortest job first + backfill | 106 | 2,626 | **11.3** | 40.1 |
+| **gpusched** (sizes chosen by the planner) | **77** | **861** | 11.9 | **32.6** |
 
-On 33 small instances where every allocation could be enumerated, gpusched found the optimum on 32. The price of its plans is about 3% more GPU-hours, because wider jobs scale below 100%.
+On 27 small instances where every allocation could be enumerated, gpusched found the optimum on 26. The price of its plans is about 7% more GPU-hours, because wider jobs scale below 100%, and shortest-job-first finishes jobs 6% sooner on average.
 
 What this does not show:
 
 - How the products behave on a real cluster: preemption, failures, noisy job runtimes and thousands of users.
 - Features outside the simulator: Run:ai and KAI GPU sharing, Kueue preemption-based fair sharing, SkyPilot's live cloud prices and capacity.
 - Scale: gpusched plans about 600 workloads on 1,024 GPUs per minute of search; the products schedule continuously at far larger scale.
-- Sizing accuracy: gpusched's sizes come from first-order models (MFU, Amdahl with link penalties), not measured runs.
+- Sizing accuracy: gpusched's sizes come from first-order models (MFU, Amdahl with link penalties) unless calibrated from your job history (`gpuplan-calibrate`). The calibration has not been tested on a real cluster's history.
+- Real traces: `gpusched.traces` replays Helios-format, Alibaba PAI and Philly traces against the same policies, but no real trace result is reported here yet.
 
 ## Which to choose
 
@@ -91,7 +92,7 @@ Pick the scheduler for how you run jobs, and add gpusched when deadlines, sizing
 | Mixed GPU generations at different prices | your scheduler | yes, to trade price against speed per job |
 | Capacity planning: how many nodes meet every deadline? | none of the products answers this | yes: `--right-size` |
 
-Do not use gpusched on its own to run a cluster: it does not preempt, recover from failures or enforce quotas while jobs run. Above about 2,000 workloads per plan, split the problem by pool, team or time window.
+Do not use gpusched on its own to run a cluster: it does not preempt, recover from failures or enforce quotas while jobs run. Above about 2,000 workloads per plan, split the problem by pool (`--split pool`), team or time window.
 
 ## Sources
 
