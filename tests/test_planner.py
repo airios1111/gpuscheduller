@@ -480,3 +480,56 @@ class TestReplanning(unittest.TestCase):
         self.assertEqual(result.jobs["j"].history[0][2][0][0], 1)
         result.jobs["j"].history[0][2] = [(0, tuple(range(8)))]
         self.assertIn("shape", verify_simulation(result).rules_broken())
+
+
+class TestExporters(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+
+    def _plan(self, path):
+        return P.optimize(P.load_spec(os.path.join(ROOT, "examples", path)), budget=40)
+
+    def test_slurm_pipeline(self):
+        from gpusched import exporters as X
+
+        plan = self._plan("pipeline.json")
+        files = X.export_slurm(plan, self.tmp)
+        names = {os.path.basename(f) for f in files}
+        self.assertEqual(names, {"pretrain.sbatch", "evaluate.sbatch", "finetune.sbatch", "red-team.sbatch",
+                                 "sweep.sbatch", "submit.sh"})
+        with open(os.path.join(self.tmp, "submit.sh"), encoding="utf-8") as f:
+            sub = f.read()
+        # dependencies become afterok chains, submitted after what they depend on
+        self.assertIn("--dependency=afterok:${JID_pretrain}", sub)
+        self.assertLess(sub.index("JID_pretrain=$("), sub.index("JID_evaluate=$("))
+        self.assertLess(sub.index("JID_evaluate=$("), sub.index("JID_finetune=$("))
+        with open(os.path.join(self.tmp, "sweep.sbatch"), encoding="utf-8") as f:
+            sweep = f.read()
+        self.assertIn("#SBATCH --array=0-15", sweep)
+        self.assertIn("#SBATCH --gres=gpu:1", sweep)
+
+    def test_kueue_mixed_pools(self):
+        from gpusched import exporters as X
+
+        plan = self._plan("mixed-pools.json")
+        X.export_kueue(plan, self.tmp, namespace="ml")
+        with open(os.path.join(self.tmp, "00-kueue-setup.yaml"), encoding="utf-8") as f:
+            setup = f.read()
+        for fl, quota in (("h100", 16), ("a100", 24)):
+            self.assertIn(f'gpusched.io/pool: "{fl}"', setup)
+            self.assertIn(f"nominalQuota: {quota}", setup)
+        rows = {w.name: (w, w.shapes[k]) for w, k in zip(plan.spec.workloads, plan.candidate.shapes)}
+        for name, (w, s) in rows.items():
+            with open(os.path.join(self.tmp, f"{X._safe(name)}.yaml"), encoding="utf-8") as f:
+                doc = f.read()
+            self.assertIn('namespace: "ml"', doc)
+            self.assertIn(f"nvidia.com/gpu: {s.gpus_per_pod}", doc)
+            self.assertIn(f'gpusched.io/pool: "{s.pool}"', doc)
+            self.assertIn('kind: "Deployment"' if w.service else "suspend: true", doc)
+
+    def test_yaml_scalars_are_quoted(self):
+        from gpusched import exporters as X
+
+        text = X._yaml({"a": "x: y", "b": [1, "#c"], "c": {}, "d": True})
+        self.assertEqual(text, 'a: "x: y"\nb:\n  - 1\n  - "#c"\nc: {}\nd: true')

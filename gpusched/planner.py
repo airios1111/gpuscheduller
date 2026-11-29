@@ -71,7 +71,8 @@ SERVICE_HOURS = 1e6  # duration given to services that run for the whole plan
 PLACEMENT_OPTIONS = ("binpack", "topology", "spread", "firstfit")
 BLOCKING_OPTIONS = ("backfill", "skip", "strict")
 
-_COMMON_KEYS = {"name", "kind", "priority", "deadline_h", "submit_h", "team", "after", "pool"}
+_COMMON_KEYS = {"name", "kind", "priority", "deadline_h", "submit_h", "team", "after", "pool",
+                "command", "image", "env"}  # the last three are only used by the exporters
 _KIND_KEYS = {
     "training": {"params_b", "tokens_b", "method", "mfu", "gpu_hours", "gpus", "hours", "min_gpus", "max_gpus",
                  "parallel_fraction", "sharding", "activation_gb", "memory_gb"},
@@ -1226,6 +1227,8 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
     p.add_argument("--right-size", action="store_true", help="find the smallest cluster that meets every deadline")
     p.add_argument("--plan-json", metavar="OUT", help="write the plan as JSON")
     p.add_argument("--emit-jobs", metavar="OUT", help="write the planned jobs for `main.py --cli --jobs`")
+    p.add_argument("--export", choices=("slurm", "kueue"), help="write the plan for a production scheduler")
+    p.add_argument("--export-dir", metavar="DIR", help="where --export writes (default: plan-<format>)")
 
 
 def run(spec_path: str, args) -> int:
@@ -1256,6 +1259,12 @@ def run(spec_path: str, args) -> int:
 
         save_jobs(args.emit_jobs, plan.jobs())
         print(f"jobs written to {args.emit_jobs} (services have duration {SERVICE_HOURS:g} h)")
+    if args.export:
+        from . import exporters
+
+        outdir = args.export_dir or f"plan-{args.export}"
+        files = (exporters.export_slurm if args.export == "slurm" else exporters.export_kueue)(plan, outdir)
+        print(f"{args.export} export: {len(files)} files in {outdir}")
     if not plan.report.ok:
         return 1
     return 0 if plan.best.unfinished == 0 else 1
