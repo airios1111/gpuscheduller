@@ -32,12 +32,13 @@ A `Report` has `ok`, `checks` (how many checks ran), `violations` (strings like
 
 | Rule | What must hold | Checked for |
 |---|---|---|
-| `shape` | a job gets exactly `pods` pods; each pod has `gpus_per_pod` distinct GPUs on one existing node | all |
+| `shape` | a job gets exactly `pods` pods; each pod has `gpus_per_pod` distinct GPUs on one existing node, in the job's node pool if it names one | all |
 | `exclusive` | a GPU belongs to at most one job at a time | all |
 | `ownership` | the GPU map and each running job's placement agree exactly | all |
 | `state` | only running jobs hold GPUs; queued, pending, finished or killed jobs hold none | all |
 | `gang` | with gang scheduling, no job ever holds only part of its pods | simulator |
 | `arrival` | no job is queued, placed or run before it arrives | simulator |
+| `dependency` | a job that depends on others (`after`) starts only after every one of them has finished | simulator |
 | `runtime` | a finished job ran exactly its duration, in non-overlapping segments | simulator |
 | `admission` | a job is rejected if and only if it can never fit (cluster, node or quota limit) | simulator |
 | `quota` | without borrowing, a team never holds more GPUs than its quota | simulator |

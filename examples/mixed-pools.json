@@ -1,0 +1,25 @@
+{
+  "_about": "A mixed fleet: fast, expensive H100s and slower, cheaper A100s. Every workload is sized for each pool it may use, and the planner picks the pool as well as the shape.",
+  "cluster": {
+    "pools": [
+      {"name": "h100", "nodes": 2, "gpus_per_node": 8, "gpu": "H100-80GB", "topology": "nvswitch",
+       "price_per_gpu_hour": 4.0},
+      {"name": "a100", "nodes": 3, "gpus_per_node": 8, "gpu": "A100-80GB", "topology": "nvswitch",
+       "price_per_gpu_hour": 1.6}
+    ]
+  },
+  "objective": "deadlines",
+  "workloads": [
+    {"name": "chat-api", "kind": "inference", "params_b": 8, "precision": "fp8", "qps": 30,
+     "output_tokens": 300, "pool": "a100"},
+    {"name": "llama-13b-sft", "kind": "training", "params_b": 13, "tokens_b": 0.6,
+     "deadline_h": 8, "priority": 3},
+    {"name": "code-8b-lora", "kind": "training", "params_b": 8, "tokens_b": 1.5, "method": "lora",
+     "deadline_h": 16, "priority": 2},
+    {"name": "vision-pretrain", "kind": "training", "gpu_hours": 160, "min_gpus": 8,
+     "parallel_fraction": 0.995},
+    {"name": "hparam-sweep", "kind": "batch", "gpus": 1, "hours": 2, "count": 16, "deadline_h": 12},
+    {"name": "eval-suite", "kind": "batch", "gpus": 4, "hours": 1, "count": 2, "submit_h": 4,
+     "deadline_h": 9, "priority": 2}
+  ]
+}

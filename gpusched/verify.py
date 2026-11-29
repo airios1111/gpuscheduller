@@ -39,6 +39,7 @@ RULES = {
     # simulator
     "gang": "with gang scheduling no job ever holds only part of its pods",
     "arrival": "no job is queued, placed or run before it arrives",
+    "dependency": "a job with dependencies starts only after every job it depends on has finished",
     "runtime": "a finished job ran for exactly its duration, in non-overlapping segments",
     "admission": "a job is rejected if and only if it can never fit (cluster, node or quota limit)",
     "quota": "without borrowing, a team never holds more GPUs than its quota",
@@ -106,12 +107,15 @@ def _cells(placement) -> set:
     return {(n, g) for n, gs in placement for g in gs}
 
 
-def check_shape(report: Report, specs: list[NodeSpec], jid: str, gpus_per_pod: int, pods: int, placement) -> None:
+def check_shape(report: Report, specs: list[NodeSpec], jid: str, gpus_per_pod: int, pods: int, placement,
+                pool: str = "") -> None:
     report.check(len(placement) == pods, "shape", lambda: f"{jid}: {len(placement)} pods placed, needs {pods}")
     seen = set()
     for n, gs in placement:
         if not report.check(0 <= n < len(specs), "shape", lambda: f"{jid}: pod on unknown node {n}"):
             continue
+        report.check(not pool or specs[n].pool == pool, "shape",
+                     lambda: f"{jid}: pod on n{n} (pool {specs[n].pool!r}) but the job must run in pool {pool!r}")
         report.check(len(gs) == gpus_per_pod and len(set(gs)) == len(gs), "shape",
                      lambda: f"{jid}: pod on n{n} has GPUs {list(gs)}, needs {gpus_per_pod} distinct")
         report.check(all(0 <= g < specs[n].gpus for g in gs), "shape", lambda: f"{jid}: GPU index out of range on n{n}: {list(gs)}")
@@ -122,7 +126,7 @@ def check_shape(report: Report, specs: list[NodeSpec], jid: str, gpus_per_pod: i
 
 # ---------------------------------------------------------------- placement policies
 def check_placement(report: Report, cluster: Cluster, jid: str, gpus_per_pod: int, pods: int, policy: str,
-                    placement) -> None:
+                    placement, pool: str = "") -> None:
     """Check one gang placement against its policy, given the cluster *before* the allocation.
 
     first-fit / best-fit / spread: each pod goes to the lowest-index node with room / the node
@@ -131,13 +135,14 @@ def check_placement(report: Report, cluster: Cluster, jid: str, gpus_per_pod: in
     node has a domain with room, and a multi-pod job stays inside one rack whenever a rack can hold it.
     """
     specs = cluster.specs
-    check_shape(report, specs, jid, gpus_per_pod, pods, placement)
+    check_shape(report, specs, jid, gpus_per_pod, pods, placement, pool)
     free = [set(cluster.free_gpus(n)) for n in range(len(specs))]
+    allowed = [n for n, s in enumerate(specs) if not pool or s.pool == pool]
     k = gpus_per_pod
     if policy == "topology" and pods > 1:
         racks: dict = {}
-        for n, s in enumerate(specs):
-            racks.setdefault(s.rack, []).append(n)
+        for n in allowed:
+            racks.setdefault(specs[n].rack, []).append(n)
         one_rack_possible = any(sum(len(free[n]) // k for n in ns) >= pods for ns in racks.values())
         used_racks = {specs[n].rack for n, _ in placement if 0 <= n < len(specs)}
         report.check(not one_rack_possible or len(used_racks) <= 1, "policy",
@@ -147,7 +152,7 @@ def check_placement(report: Report, cluster: Cluster, jid: str, gpus_per_pod: in
             return
         if not report.check(set(gs) <= free[n], "exclusive", lambda: f"{jid}: n{n} GPUs {sorted(set(gs) - free[n])} not free"):
             return
-        cands = [m for m in range(len(specs)) if len(free[m]) >= k]
+        cands = [m for m in allowed if len(free[m]) >= k]
         expect = None
         if policy == "firstfit":
             expect = min(cands)
@@ -169,7 +174,7 @@ def check_placement(report: Report, cluster: Cluster, jid: str, gpus_per_pod: in
 
 # ---------------------------------------------------------------- simulator
 def _can_fit_empty(specs, job: Job) -> bool:
-    return place_pods(Cluster(specs), job.gpus_per_pod, job.pods, "firstfit") is not None
+    return place_pods(Cluster(specs), job.gpus_per_pod, job.pods, "firstfit", job.pool) is not None
 
 
 def _quota_blocked(sched: SchedulerConfig, owners_by_job: dict, jobs: dict, job: Job) -> bool:
@@ -194,10 +199,16 @@ def verify_simulation(result: SimResult) -> Report:
         j = st.job
         prev_end = -math.inf
         for seg in st.history:
-            check_shape(rep, specs, jid, j.gpus_per_pod, j.pods, seg[2])
+            check_shape(rep, specs, jid, j.gpus_per_pod, j.pods, seg[2], j.pool)
             rep.check(seg[0] >= j.arrival - EPS, "arrival", lambda: f"{jid} started at {seg[0]:g} before arriving at {j.arrival:g}")
             rep.check(seg[0] >= prev_end - EPS, "runtime", lambda: f"{jid}: run segments overlap")
             prev_end = seg[1] if seg[1] is not None else math.inf
+        for dep in j.after:
+            d = jobs.get(dep)
+            if st.history:
+                rep.check(d is not None and d.status == "done" and d.end_time is not None
+                          and d.end_time <= st.history[0][0] + EPS, "dependency",
+                          lambda: f"{jid} started at {st.history[0][0]:g} before its dependency {dep} finished")
         rep.check(len(st.history) - st.preemptions in (0, 1), "runtime",
                   lambda: f"{jid}: {len(st.history)} run segments but {st.preemptions} preemptions")
         if st.status == "done":
@@ -278,7 +289,7 @@ def verify_simulation(result: SimResult) -> Report:
             else:
                 must_not_fit = []
             for s in must_not_fit:
-                rep.check(place_pods(cl, s.job.gpus_per_pod, s.job.pods, sched.placement) is None, "work-conserving",
+                rep.check(place_pods(cl, s.job.gpus_per_pod, s.job.pods, sched.placement, s.job.pool) is None, "work-conserving",
                           lambda: f"t={t:g}: {s.id} ({s.job.pods}x{s.job.gpus_per_pod}) fits in the "
                                   f"{cl.free_total} free GPUs but was left waiting")
     return rep
@@ -293,7 +304,8 @@ class _AuditedSimulator(Simulator):
 
     def _start(self, s, placement, t, events, how="started"):
         if placement is not None:
-            check_placement(self.report, self.cluster, s.id, s.job.gpus_per_pod, s.job.pods, self.sched.placement, placement)
+            check_placement(self.report, self.cluster, s.id, s.job.gpus_per_pod, s.job.pods, self.sched.placement,
+                            placement, s.job.pool)
         super()._start(s, placement, t, events, how)
 
 

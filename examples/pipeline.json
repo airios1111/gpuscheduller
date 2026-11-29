@@ -1,0 +1,14 @@
+{
+  "_about": "Dependencies: pretrain -> evaluate -> fine-tune -> red-team, alongside an independent sweep. Each stage starts only when the stages it names in 'after' have finished.",
+  "cluster": {"nodes": 4, "gpus_per_node": 8, "gpu": "H100-80GB", "topology": "nvswitch",
+              "nodes_per_rack": 2, "price_per_gpu_hour": 2.5},
+  "objective": "deadlines",
+  "workloads": [
+    {"name": "pretrain", "kind": "training", "params_b": 8, "tokens_b": 2, "deadline_h": 10, "priority": 2},
+    {"name": "evaluate", "kind": "batch", "gpus": 4, "hours": 1, "count": 3, "after": "pretrain"},
+    {"name": "finetune", "kind": "training", "params_b": 8, "tokens_b": 0.3, "method": "lora",
+     "after": "evaluate", "deadline_h": 16, "priority": 2},
+    {"name": "red-team", "kind": "batch", "gpus": 8, "hours": 2, "after": ["finetune"], "deadline_h": 20},
+    {"name": "sweep", "kind": "batch", "gpus": 1, "hours": 3, "count": 16, "deadline_h": 12}
+  ]
+}

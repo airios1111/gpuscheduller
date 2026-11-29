@@ -103,15 +103,15 @@ def _place_pods(
     return placement
 
 
-def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str) -> Optional[Placement]:
-    """Place `pods` pods all-or-nothing. Returns None if any pod does not fit."""
+def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str, pool: str = "") -> Optional[Placement]:
+    """Place `pods` pods all-or-nothing, on nodes of `pool` if given. Returns None if any pod does not fit."""
     free_all = [set(cluster.free_gpus(n)) for n in range(len(cluster.specs))]
-    all_nodes = list(range(len(cluster.specs)))
+    all_nodes = [n for n, s in enumerate(cluster.specs) if not pool or s.pool == pool]
     if policy == "topology" and pods > 1:
         # Smallest topology domain that fits: try single racks first, tightest first.
         racks: dict[int, list[int]] = {}
-        for n, s in enumerate(cluster.specs):
-            racks.setdefault(s.rack, []).append(n)
+        for n in all_nodes:
+            racks.setdefault(cluster.specs[n].rack, []).append(n)
         need = gpus_per_pod * pods
         rack_order = sorted(
             (r for r, ns in racks.items() if sum(len(free_all[n]) for n in ns) >= need),
@@ -126,13 +126,13 @@ def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str) -> O
 
 
 def place_job(cluster: Cluster, job: Job, policy: str, pods: Optional[int] = None) -> Optional[Placement]:
-    return place_pods(cluster, job.gpus_per_pod, job.pods if pods is None else pods, policy)
+    return place_pods(cluster, job.gpus_per_pod, job.pods if pods is None else pods, policy, job.pool)
 
 
 def can_ever_fit(cluster: Cluster, job: Job) -> bool:
     """Would the job fit on an empty cluster?"""
     empty = Cluster(cluster.specs)
-    return place_pods(empty, job.gpus_per_pod, job.pods, "firstfit") is not None
+    return place_pods(empty, job.gpus_per_pod, job.pods, "firstfit", job.pool) is not None
 
 
 def domains_spanned(spec: NodeSpec, gpus: Iterable[int]) -> int:

@@ -240,3 +240,126 @@ class TestDifficultySuite(unittest.TestCase):
         for f, level in zip(files, S.levels()):
             spec = P.load_spec(os.path.join(folder, f))
             self.assertEqual(len(spec.workloads), len(level.spec["workloads"]), f)
+
+
+class TestDependencies(unittest.TestCase):
+    def test_dependent_starts_after_every_dependency(self):
+        s = spec([{"name": "train", "kind": "training", "gpu_hours": 32, "deadline_h": 12},
+                  {"name": "eval", "kind": "batch", "gpus": 2, "hours": 1, "count": 3, "after": "train"},
+                  {"name": "ship", "kind": "batch", "gpus": 1, "hours": 0.5, "after": ["eval"]}])
+        plan = P.optimize(s, budget=60)
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        per = plan.best.per_workload
+        self.assertGreaterEqual(per["eval"]["start"], per["train"]["end"] - 1e-9)
+        self.assertGreaterEqual(per["ship"]["start"], per["eval"]["end"] - 1e-9)
+
+    def test_dependency_errors(self):
+        bad = [
+            [{"name": "a", "kind": "batch", "gpus": 1, "hours": 1, "after": "zz"}],
+            [{"name": "a", "kind": "batch", "gpus": 1, "hours": 1, "after": "a"}],
+            [{"name": "a", "kind": "batch", "gpus": 1, "hours": 1, "after": "b"},
+             {"name": "b", "kind": "batch", "gpus": 1, "hours": 1, "after": "a"}],
+            [{"name": "svc", "kind": "inference", "params_b": 1, "replicas": 1},
+             {"name": "a", "kind": "batch", "gpus": 1, "hours": 1, "after": "svc"}],
+        ]
+        for w in bad:
+            with self.subTest(w=w):
+                with self.assertRaises(P.SpecError):
+                    spec(w)
+
+    def test_verifier_catches_a_broken_dependency(self):
+        from gpusched.model import ClusterConfig, Job
+        from gpusched.simulator import SchedulerConfig, simulate
+        from gpusched.verify import verify_simulation
+
+        jobs = [Job("a", 4, duration=2.0), Job("b", 4, duration=1.0, after=("a",))]
+        result = simulate(ClusterConfig(1, 8), jobs, SchedulerConfig())
+        self.assertTrue(verify_simulation(result).ok)
+        self.assertGreaterEqual(result.jobs["b"].first_start, 2.0 - 1e-9)
+        result.jobs["b"].history[0][0] = 0.5  # pretend b started before a finished
+        self.assertIn("dependency", verify_simulation(result).rules_broken())
+
+
+MIXED = {"pools": [{"name": "h100", "nodes": 1, "gpus_per_node": 8, "gpu": "H100-80GB", "price_per_gpu_hour": 4.0},
+                   {"name": "a100", "nodes": 1, "gpus_per_node": 8, "gpu": "A100-80GB", "price_per_gpu_hour": 1.6}]}
+
+
+class TestPools(unittest.TestCase):
+    def test_shapes_on_every_pool_and_measured_times_scale(self):
+        s = P.parse_spec({"cluster": MIXED, "workloads": [
+            {"name": "t", "kind": "training", "gpu_hours": 16, "parallel_fraction": 1.0},
+            {"name": "b", "kind": "batch", "gpus": 1, "hours": 1, "pool": "a100"}]})
+        t, b = s.workloads
+        self.assertEqual({x.pool for x in t.shapes}, {"h100", "a100"})
+        one = {x.pool: x.hours for x in t.shapes if x.gpus == 1}
+        self.assertAlmostEqual(one["a100"] / one["h100"], 989 / 312, places=3)
+        self.assertEqual([x.pool for x in b.shapes], ["a100"])
+
+    def test_plan_respects_pools_and_prices(self):
+        s = P.parse_spec({"cluster": MIXED, "objective": "cost", "workloads": [
+            {"name": "t", "kind": "training", "gpu_hours": 40, "deadline_h": 30},
+            {"name": "b", "kind": "batch", "gpus": 2, "hours": 1, "count": 2, "pool": "a100"}]})
+        plan = P.optimize(s, budget=80)
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        jobs = {j.id: j for j in plan.jobs()}
+        result = plan.best.result
+        pool_of = {i: sp.pool for i, sp in enumerate(result.cluster.specs)}
+        for jid, st in result.jobs.items():
+            for node, _ in st.history[0][2]:
+                self.assertEqual(pool_of[node], jobs[jid].pool or pool_of[node])
+        self.assertEqual({jobs[j].pool for j in jobs if j.startswith("b")}, {"a100"})
+        # an H100 is 3.2x faster for 2.5x the price, so the cheapest plan trains on H100
+        self.assertEqual(jobs["t"].pool, "h100")
+        self.assertAlmostEqual(plan.best.cost, sum(
+            sh.gpu_hours * s.price(sh.pool) for w, k in zip(s.workloads, plan.candidate.shapes)
+            for sh in [w.shapes[k]]), places=6)
+
+    def test_pool_errors(self):
+        with self.assertRaises(P.SpecError):
+            P.parse_spec({"cluster": MIXED, "workloads": [{"name": "x", "kind": "batch", "gpus": 1, "hours": 1,
+                                                           "pool": "nope"}]})
+        with self.assertRaises(P.SpecError):
+            spec([{"name": "x", "kind": "batch", "gpus": 1, "hours": 1, "pool": "h100"}])
+        with self.assertRaises(P.SpecError):
+            P.parse_spec({"cluster": {**MIXED, "nodes": 2}, "workloads": [{"name": "x", "kind": "batch",
+                                                                          "gpus": 1, "hours": 1}]})
+
+    def test_verifier_catches_a_pod_outside_its_pool(self):
+        from gpusched.model import ClusterConfig, Job, PoolConfig
+        from gpusched.simulator import SchedulerConfig, simulate
+        from gpusched.verify import verify_simulation
+
+        cfg = ClusterConfig(1, 8, pools=(PoolConfig("x", 1, 8), PoolConfig("y", 1, 8)))
+        result = simulate(cfg, [Job("j", 4, duration=1.0, pool="y")], SchedulerConfig(placement="firstfit"))
+        self.assertTrue(verify_simulation(result).ok)
+        self.assertEqual(result.cluster.specs[result.jobs["j"].history[0][2][0][0]].pool, "y")
+        result.jobs["j"].history[0][2] = [(0, (0, 1, 2, 3))]  # move it onto pool x
+        self.assertIn("shape", verify_simulation(result).rules_broken())
+
+
+class TestSearch(unittest.TestCase):
+    def test_exact_mode_matches_brute_force(self):
+        from gpusched import planner_bench as B
+
+        for seed in range(3):
+            s = B.random_spec(5000 + seed, "small")
+            if P.decision_space(s) > P.EXACT_LIMIT:
+                continue
+            plan = P.optimize(s, verify=False)
+            self.assertTrue(plan.exact)
+            self.assertAlmostEqual(plan.best.score, B.exhaustive(s).score, places=6)
+
+    def test_job_that_only_fits_after_a_service_is_unfinished(self):
+        # 16 GPUs, a service holds 2: a 16-GPU shape can only start when the service ends, so it never runs
+        s = spec([{"name": "svc", "kind": "inference", "params_b": 1, "replicas": 2},
+                  {"name": "t", "kind": "training", "gpu_hours": 10, "min_gpus": 16}])
+        o = P.evaluate(s, P.Candidate((0, 0), (1,), "firstfit", "backfill"))
+        self.assertEqual(o.unfinished, 1)
+
+    def test_planner_beats_production_policies(self):
+        from gpusched import planner_bench as B
+
+        r = B.compare_policies(instances=4, budget=60)
+        s = r["summary"]
+        self.assertEqual(s["planner"]["ties_or_beats_best_policy"], 4)
+        self.assertLessEqual(s["planner"]["late"], min(s[p]["late"] for p in B.POLICIES) + 1e-6)

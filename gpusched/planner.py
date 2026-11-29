@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from .model import TOPOLOGIES, ClusterConfig, Job
+from .model import TOPOLOGIES, ClusterConfig, Job, PoolConfig
 from .simulator import SchedulerConfig, simulate
 
 # --------------------------------------------------------------------------- catalogue
@@ -71,7 +71,7 @@ SERVICE_HOURS = 1e6  # duration given to services that run for the whole plan
 PLACEMENT_OPTIONS = ("binpack", "topology", "spread", "firstfit")
 BLOCKING_OPTIONS = ("backfill", "skip", "strict")
 
-_COMMON_KEYS = {"name", "kind", "priority", "deadline_h", "submit_h", "team"}
+_COMMON_KEYS = {"name", "kind", "priority", "deadline_h", "submit_h", "team", "after", "pool"}
 _KIND_KEYS = {
     "training": {"params_b", "tokens_b", "method", "mfu", "gpu_hours", "gpus", "hours", "min_gpus", "max_gpus",
                  "parallel_fraction", "sharding", "activation_gb", "memory_gb"},
@@ -96,6 +96,7 @@ class Shape:
     replicas: int = 1
     label: str = ""   # short tag shown with the shape, e.g. "tp2"
     detail: str = ""  # shown in the list of options, e.g. the scaling efficiency
+    pool: str = ""    # node pool (GPU type) the shape runs on, in a mixed cluster
 
     @property
     def gpus(self) -> int:
@@ -112,7 +113,7 @@ class Shape:
     def describe(self) -> str:
         base = f"{self.pods} x {self.gpus_per_pod} GPUs" if self.pods > 1 else f"{self.gpus} GPU{'s' * (self.gpus > 1)}"
         text = f"{self.replicas} x ({base})" if self.replicas > 1 else base
-        return f"{text} {self.label}".strip()
+        return f"{text} {self.label}".strip() + (f" @{self.pool}" if self.pool else "")
 
     def option(self) -> str:
         bits = [self.describe()] + ([self.detail] if self.detail else []) + ([f"{self.hours:,.1f} h"] if self.hours else [])
@@ -129,6 +130,7 @@ class Workload:
     submit_h: float = 0.0
     team: str = "default"
     notes: list = field(default_factory=list)
+    after: tuple = ()  # names of workloads that must finish before this one starts
 
     @property
     def service(self) -> bool:
@@ -137,6 +139,16 @@ class Workload:
     @property
     def elastic(self) -> bool:
         return len(self.shapes) > 1
+
+
+@dataclass(frozen=True)
+class PoolInfo:
+    """One node pool of a mixed cluster, as the planner sizes for it."""
+
+    name: str
+    gpu: GpuType
+    cfg: ClusterConfig  # the pool on its own (used for sizing and scaling)
+    price: float = 0.0
 
 
 @dataclass
@@ -149,6 +161,17 @@ class PlanSpec:
     quotas: Optional[dict] = None
     warnings: list = field(default_factory=list)
     raw: Optional[dict] = field(default=None, repr=False)  # the description, for right-sizing
+    pools: list = field(default_factory=list)  # PoolInfo, for a mixed cluster
+
+    def price(self, pool: str) -> float:
+        for p in self.pools:
+            if p.name == pool:
+                return p.price
+        return self.price_per_gpu_hour
+
+    @property
+    def priced(self) -> bool:
+        return any(p.price for p in self.pools) or bool(self.price_per_gpu_hour)
 
 
 # --------------------------------------------------------------------------- scaling
@@ -332,6 +355,99 @@ def _size_batch(d: dict, gpu: GpuType, cfg: ClusterConfig) -> tuple:
 _SIZERS = {"training": _size_training, "inference": _size_inference, "batch": _size_batch}
 
 
+def _parse_gpu(gpu) -> GpuType:
+    if isinstance(gpu, dict):
+        try:
+            return GpuType(str(gpu.get("name", "custom")), float(gpu["memory_gb"]), float(gpu["tflops"]),
+                           float(gpu.get("hbm_tbs", 2.0)))
+        except (KeyError, TypeError, ValueError):
+            raise SpecError("a custom gpu needs memory_gb and tflops (and optionally hbm_tbs, name)") from None
+    if gpu in GPU_TYPES:
+        return GPU_TYPES[gpu]
+    raise SpecError(f"unknown gpu {gpu!r}; use one of {', '.join(GPU_TYPES)} or a {{memory_gb, tflops}} object")
+
+
+_NODE_KEYS = {"nodes", "gpus_per_node", "gpu", "topology", "nodes_per_rack", "price_per_gpu_hour"}
+
+
+def _parse_uniform(c: dict) -> tuple:
+    unknown = set(c) - _NODE_KEYS
+    if unknown:
+        raise SpecError(f"unknown cluster keys: {', '.join(sorted(unknown))}")
+    gpu = _parse_gpu(c.pop("gpu", "H100-80GB"))
+    price = float(c.pop("price_per_gpu_hour", 0.0))
+    topo = c.get("topology", "nvswitch")
+    c["topology"] = TOPOLOGIES.get(topo, topo)
+    try:
+        cfg = ClusterConfig(**{k: int(v) if k != "topology" else v for k, v in c.items()})
+    except (TypeError, ValueError) as e:
+        raise SpecError(f"cluster: {e}") from None
+    return cfg, gpu, price
+
+
+def _parse_pools(c: dict) -> tuple:
+    """A mixed cluster: {"pools": [{"name", "nodes", "gpus_per_node", "gpu", "topology", ...}, ...]}."""
+    if set(c) - {"pools"}:
+        raise SpecError("a cluster with pools takes only the pools key; put the other keys inside each pool")
+    items = c["pools"]
+    if not isinstance(items, list) or not items:
+        raise SpecError("pools must be a non-empty list")
+    infos, confs = [], []
+    for i, d in enumerate(items):
+        if not isinstance(d, dict):
+            raise SpecError(f"pool #{i + 1} must be an object")
+        d = dict(d)
+        name = str(d.pop("name", f"pool{i + 1}"))
+        cfg, gpu, price = _parse_uniform(d)
+        infos.append(PoolInfo(name, gpu, cfg, price))
+        confs.append(PoolConfig(name, cfg.nodes, cfg.gpus_per_node, cfg.topology, cfg.nodes_per_rack))
+    first = infos[0].cfg
+    try:
+        cfg = ClusterConfig(first.nodes, first.gpus_per_node, first.topology, first.nodes_per_rack, tuple(confs))
+    except ValueError as e:
+        raise SpecError(f"cluster: {e}") from None
+    return cfg, infos[0].gpu, infos[0].price, infos
+
+
+def _size(d: dict, kind: str, gpu: GpuType, cfg: ClusterConfig, pools: list) -> tuple:
+    """Shapes and sizing notes for one workload: on the single GPU type, or on every allowed pool."""
+    if not pools:
+        if d.get("pool") is not None:
+            raise SpecError(f"{d['name']}: pool is only valid on a cluster with pools")
+        return _SIZERS[kind](d, gpu, cfg)
+    want = d.get("pool")
+    want = [want] if isinstance(want, str) else want
+    names = [p.name for p in pools]
+    if want is not None and (not isinstance(want, list) or not all(w in names for w in want)):
+        raise SpecError(f"{d['name']}: pool must name one or more of {', '.join(names)}")
+    shapes, notes, errors = [], [], []
+    for p in pools:
+        if want is not None and p.name not in want:
+            continue
+        try:
+            sh, nt = _SIZERS[kind](d, p.gpu, p.cfg)
+        except SpecError as e:
+            errors.append(f"[{p.name}] {e}")
+            continue
+        # Measured times (gpu_hours, gpus + hours, batch hours) refer to the first pool's GPU; other
+        # pools run them slower or faster in proportion to peak TFLOP/s.
+        measured = kind == "batch" or (kind == "training" and (d.get("gpu_hours") is not None or d.get("hours") is not None))
+        factor = pools[0].gpu.tflops / p.gpu.tflops
+        if measured and abs(factor - 1) > 1e-9:
+            sh = [replace(x, hours=round(x.hours * factor, 4)) for x in sh]
+            nt = nt + [f"times measured on {pools[0].gpu.name}, x{factor:.2f} here (peak TFLOP/s)"]
+        shapes += [replace(x, pool=p.name) for x in sh]
+        notes += [f"[{p.name}] {n}" for n in nt]
+    if not shapes:
+        raise SpecError("; ".join(errors) or f"{d['name']}: no pool can run it")
+    notes += [f"does not fit {e}" for e in errors]
+    if shapes[0].hours is None:  # services: fewest GPUs first
+        shapes.sort(key=lambda x: (x.total_gpus, x.gpus))
+    else:  # fewest GPUs first; at equal size, the faster pool second
+        shapes.sort(key=lambda x: (x.gpus, -(x.hours or 0)))
+    return shapes, notes
+
+
 def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
     """Build a PlanSpec from a workload description (the parsed JSON)."""
     if not isinstance(data, dict):
@@ -340,27 +456,11 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
     if unknown:
         raise SpecError(f"unknown top-level keys: {', '.join(sorted(unknown))}")
     c = dict(data.get("cluster", {}))
-    unknown = set(c) - {"nodes", "gpus_per_node", "gpu", "topology", "nodes_per_rack", "price_per_gpu_hour"}
-    if unknown:
-        raise SpecError(f"unknown cluster keys: {', '.join(sorted(unknown))}")
-    gpu = c.pop("gpu", "H100-80GB")
-    if isinstance(gpu, dict):
-        try:
-            gpu = GpuType(str(gpu.get("name", "custom")), float(gpu["memory_gb"]), float(gpu["tflops"]),
-                          float(gpu.get("hbm_tbs", 2.0)))
-        except (KeyError, TypeError, ValueError):
-            raise SpecError("a custom gpu needs memory_gb and tflops (and optionally hbm_tbs, name)") from None
-    elif gpu in GPU_TYPES:
-        gpu = GPU_TYPES[gpu]
+    pools: list = []
+    if "pools" in c:
+        cfg, gpu, price, pools = _parse_pools(c)
     else:
-        raise SpecError(f"unknown gpu {gpu!r}; use one of {', '.join(GPU_TYPES)} or a {{memory_gb, tflops}} object")
-    price = float(c.pop("price_per_gpu_hour", 0.0))
-    topo = c.get("topology", "nvswitch")
-    c["topology"] = TOPOLOGIES.get(topo, topo)
-    try:
-        cfg = ClusterConfig(**{k: int(v) if k != "topology" else v for k, v in c.items()})
-    except (TypeError, ValueError) as e:
-        raise SpecError(f"cluster: {e}") from None
+        cfg, gpu, price = _parse_uniform(c)
 
     objective = objective or data.get("objective", "deadlines")
     if objective not in OBJECTIVES:
@@ -387,13 +487,22 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
         if d["name"] in seen or "#" in str(d["name"]):
             raise SpecError(f"{d['name']}: names must be unique and must not contain '#'")
         seen.add(d["name"])
-        shapes, notes = _SIZERS[kind](d, gpu, cfg)
+        shapes, notes = _size(d, kind, gpu, cfg, pools)
+        after = d.get("after", [])
+        if isinstance(after, str):
+            after = [after]
+        if not isinstance(after, list) or not all(isinstance(x, str) for x in after):
+            raise SpecError(f"{d['name']}: after must be a workload name or a list of names")
+        if after:
+            notes = notes + [f"starts after {', '.join(after)} finish{'es' * (len(after) == 1)}"]
         workloads.append(Workload(
             name=str(d["name"]), kind=kind, shapes=shapes, notes=notes,
             priority=_num(d, "priority", 1.0), deadline_h=_num(d, "deadline_h"),
-            submit_h=_num(d, "submit_h", 0.0, strict=False), team=str(d.get("team", "default"))))
+            submit_h=_num(d, "submit_h", 0.0, strict=False), team=str(d.get("team", "default")),
+            after=tuple(dict.fromkeys(after))))
+    _check_dependencies(workloads)
 
-    spec = PlanSpec(cfg, gpu, workloads, objective, price, quotas, raw=data)
+    spec = PlanSpec(cfg, gpu, workloads, objective, price, quotas, raw=data, pools=pools)
     reserved = sum(w.shapes[0].total_gpus for w in workloads if w.service)
     if reserved >= cfg.total_gpus and any(not w.service for w in workloads):
         raise SpecError(f"services reserve {reserved} of {cfg.total_gpus} GPUs; nothing is left for the other workloads")
@@ -402,6 +511,32 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
             spec.warnings.append(f"{w.name} needs {w.shapes[0].gpus} GPUs but services leave only "
                                  f"{cfg.total_gpus - reserved}; it can only start when a service ends")
     return spec
+
+
+def _check_dependencies(workloads: list) -> None:
+    by_name = {w.name: w for w in workloads}
+    for w in workloads:
+        for a in w.after:
+            if a not in by_name:
+                raise SpecError(f"{w.name}: after names an unknown workload {a!r}")
+            if a == w.name:
+                raise SpecError(f"{w.name}: a workload cannot run after itself")
+            if by_name[a].service:
+                raise SpecError(f"{w.name}: cannot run after {a}, a service that never finishes")
+    state: dict = {}  # name -> 1 visiting, 2 done
+
+    def visit(name: str, path: list) -> None:
+        if state.get(name) == 2:
+            return
+        if state.get(name) == 1:
+            raise SpecError(f"dependency cycle: {' -> '.join(path + [name])}")
+        state[name] = 1
+        for a in by_name[name].after:
+            visit(a, path + [name])
+        state[name] = 2
+
+    for w in workloads:
+        visit(w.name, [])
 
 
 def load_spec(path: str, objective: Optional[str] = None) -> PlanSpec:
@@ -438,6 +573,7 @@ class Outcome:
     gpu_hours: float
     per_workload: dict  # name -> {start, end, nodes}
     result: object = None  # SimResult
+    cost: float = 0.0  # price of the finite jobs' GPU-hours (per pool in a mixed cluster)
 
     def summary(self) -> dict:
         return {"makespan_h": self.makespan, "mean_completion_h": self.mean_jct, "deadline_misses": self.misses,
@@ -451,13 +587,18 @@ def _job_id(w: Workload, r: int, s: Shape) -> str:
 def build_jobs(spec: PlanSpec, cand: Candidate) -> list:
     """The simulator jobs for a candidate, in priority order (services first)."""
     seq = [i for i, w in enumerate(spec.workloads) if w.service] + list(cand.order)
+    ids = {}
+    for i, w in enumerate(spec.workloads):
+        s = w.shapes[cand.shapes[i]]
+        ids[w.name] = tuple(_job_id(w, r, s) for r in range(s.replicas))
     jobs = []
     for i in seq:
         w = spec.workloads[i]
         s = w.shapes[cand.shapes[i]]
+        after = tuple(j for a in w.after for j in ids[a])
         for r in range(s.replicas):
             jobs.append(Job(_job_id(w, r, s), s.gpus_per_pod, s.pods, duration=s.hours or SERVICE_HOURS,
-                            arrival=w.submit_h, team=w.team))
+                            arrival=w.submit_h, team=w.team, after=after, pool=s.pool))
     return jobs
 
 
@@ -471,13 +612,14 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
         result = simulate(spec.cluster, build_jobs(spec, cand), sched_config(spec, cand))
     states = result.jobs
     per, ends, jcts, weights = {}, [], [], []
-    tardiness = gpu_hours = 0.0
+    tardiness = gpu_hours = cost = 0.0
     misses = unfinished = 0
     for i, w in enumerate(spec.workloads):
         s = w.shapes[cand.shapes[i]]
         sts = [states[_job_id(w, r, s)] for r in range(s.replicas)]
         starts = [st.first_start for st in sts if st.first_start is not None]
-        done = all(st.status == "done" for st in sts)
+        # A job that could only start once a service ended (at SERVICE_HOURS) never runs within the plan.
+        done = all(st.status == "done" and st.end_time < SERVICE_HOURS / 2 for st in sts)
         nodes = sorted({n for st in sts for _, _, pl in st.history[:1] for n, _ in pl})
         end = max(st.end_time for st in sts) if done else math.inf
         per[w.name] = {"start": min(starts) if starts else None, "end": None if w.service else end,
@@ -493,16 +635,19 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
         jcts.append(w.priority * (end - w.submit_h))
         weights.append(w.priority)
         gpu_hours += s.gpu_hours
+        cost += s.gpu_hours * spec.price(s.pool)
         if w.deadline_h is not None and end > w.deadline_h + 1e-9:
             misses += 1
             tardiness += w.priority * (end - w.deadline_h)
     makespan = max(ends, default=0.0)
     mean_jct = sum(jcts) / sum(weights) if weights else 0.0
-    primary = {"deadlines": mean_jct, "makespan": makespan, "jct": mean_jct, "cost": gpu_hours}[spec.objective]
+    # In a mixed cluster GPU-hours of different GPUs are not comparable, so the cost objective uses money.
+    spend = cost if spec.pools and spec.priced else gpu_hours
+    primary = {"deadlines": mean_jct, "makespan": makespan, "jct": mean_jct, "cost": spend}[spec.objective]
     # Deadlines act as near-hard constraints under every objective: an hour of weighted lateness
     # outweighs any realistic gain in makespan, completion time or GPU-hours.
     score = 1e9 * unfinished + 1e4 * tardiness + primary + 1e-3 * (makespan + mean_jct)
-    return Outcome(score, makespan, mean_jct, tardiness, misses, unfinished, gpu_hours, per, result)
+    return Outcome(score, makespan, mean_jct, tardiness, misses, unfinished, gpu_hours, per, result, cost)
 
 
 # --------------------------------------------------------------------------- optimisation
@@ -569,6 +714,7 @@ class Plan:
     seconds: float
     report: object  # verify.Report
     trace: list  # (evaluation number, score) at each improvement
+    exact: bool = False  # True: every allocation was tried, so this plan is optimal within the model
 
     def improvement(self, key: str) -> Optional[float]:
         a, b = getattr(self.baseline, key), getattr(self.best, key)
@@ -593,24 +739,136 @@ class Plan:
                 "options": [o.option() for o in w.shapes],
             })
         return {
-            "cluster": {"nodes": cfg.nodes, "gpus_per_node": cfg.gpus_per_node, "gpu": self.spec.gpu.name,
-                        "topology": cfg.topology, "nodes_per_rack": cfg.nodes_per_rack},
+            "cluster": ({"pools": [{"name": p.name, "nodes": p.cfg.nodes, "gpus_per_node": p.cfg.gpus_per_node,
+                                    "gpu": p.gpu.name, "topology": p.cfg.topology, "price_per_gpu_hour": p.price}
+                                   for p in self.spec.pools]} if self.spec.pools else
+                        {"nodes": cfg.nodes, "gpus_per_node": cfg.gpus_per_node, "gpu": self.spec.gpu.name,
+                         "topology": cfg.topology, "nodes_per_rack": cfg.nodes_per_rack}),
             "objective": self.spec.objective,
             "scheduler": {"placement": self.candidate.placement, "blocking": self.candidate.blocking,
                           "priority_order": [W[i].name for i in self.candidate.order]},
             "workloads": rows,
             "optimised": self.best.summary(),
             "baseline": self.baseline.summary(),
-            "cost": (self.best.gpu_hours * self.spec.price_per_gpu_hour) if self.spec.price_per_gpu_hour else None,
-            "search": {"evaluations": self.evaluations, "seconds": round(self.seconds, 3), "seed": self.seed_name},
+            "cost": self.best.cost if self.spec.priced else None,
+            "search": {"evaluations": self.evaluations, "seconds": round(self.seconds, 3), "seed": self.seed_name,
+                       "exact": self.exact},
             "verified": self.report.ok,
             "violations": list(self.report.violations),
             "warnings": list(self.spec.warnings),
         }
 
 
-def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True) -> Plan:
-    """Search allocations for `spec` and return the best plan found (deterministic for a seed)."""
+SEED_SETTINGS = (("binpack", "backfill"), ("topology", "backfill"), ("binpack", "skip"),
+                 ("firstfit", "backfill"), ("firstfit", "skip"))
+
+
+def _random_move(spec: PlanSpec, c: Candidate, rng: random.Random, elastic: list) -> Candidate:
+    """A small random change: a shape one step wider or narrower, a reordering, or a scheduler setting."""
+    W = spec.workloads
+    r = rng.random()
+    if elastic and r < 0.4:
+        i = rng.choice(elastic)
+        sh = list(c.shapes)
+        sh[i] = max(0, min(len(W[i].shapes) - 1, sh[i] + rng.choice((-1, 1))))
+        return replace(c, shapes=tuple(sh))
+    if len(c.order) > 1 and r < 0.7:
+        order = list(c.order)
+        a = rng.randrange(len(order))
+        order.insert(rng.randrange(len(order)), order.pop(a))
+        return replace(c, order=tuple(order))
+    if len(c.order) > 1 and r < 0.88:
+        order = list(c.order)
+        a = rng.randrange(len(order) - 1)
+        order[a], order[a + 1] = order[a + 1], order[a]
+        return replace(c, order=tuple(order))
+    if r < 0.95:
+        return replace(c, placement=rng.choice(PLACEMENT_OPTIONS))
+    return replace(c, blocking=rng.choice(BLOCKING_OPTIONS))
+
+
+def _directed_move(spec: PlanSpec, c: Candidate, o: Outcome, rng: random.Random) -> Optional[Candidate]:
+    """A change aimed at the current plan's weak spot: a late workload (by priority x lateness) is
+    widened or moved earlier; failing that, the workload that finishes last is widened; under the
+    cost objective a workload with slack may instead be narrowed."""
+    W = spec.workloads
+    late = []
+    for i, w in enumerate(W):
+        end = o.per_workload[w.name]["end"]
+        if w.service or w.deadline_h is None or end is None:
+            continue
+        if end > w.deadline_h + 1e-9:
+            late.append((i, w.priority * (min(end, 1e5) - w.deadline_h)))
+    if late:
+        total = sum(x for _, x in late)
+        pick, acc = rng.random() * total, 0.0
+        i = late[-1][0]
+        for j, x in late:
+            acc += x
+            if acc >= pick:
+                i = j
+                break
+        if len(W[i].shapes) > 1 and c.shapes[i] < len(W[i].shapes) - 1 and rng.random() < 0.5:
+            sh = list(c.shapes)
+            sh[i] += 1
+            return replace(c, shapes=tuple(sh))
+        order = list(c.order)
+        pos = order.index(i)
+        if pos == 0:
+            return None
+        order.insert(rng.randrange(pos), order.pop(pos))
+        return replace(c, order=tuple(order))
+    if spec.objective == "cost":
+        slack = [i for i, w in enumerate(W) if c.shapes[i] > 0 and not w.service]
+        if not slack:
+            return None
+        i = rng.choice(slack)
+        sh = list(c.shapes)
+        sh[i] -= 1
+        return replace(c, shapes=tuple(sh))
+    ends = [(o.per_workload[w.name]["end"] or 0.0, i) for i, w in enumerate(W)
+            if not w.service and len(w.shapes) > 1 and c.shapes[i] < len(w.shapes) - 1]
+    if not ends:
+        return None
+    _, i = max(ends)
+    sh = list(c.shapes)
+    sh[i] += 1
+    return replace(c, shapes=tuple(sh))
+
+
+EXACT_LIMIT = 10_000  # enumerate the whole decision space when it has at most this many allocations
+
+
+def decision_space(spec: PlanSpec) -> int:
+    """How many allocations exist: shapes x priority orders x placement policies x blocking modes."""
+    n = sum(1 for w in spec.workloads if not w.service)
+    return (math.prod(len(w.shapes) for w in spec.workloads) * math.factorial(n)
+            * len(PLACEMENT_OPTIONS) * len(BLOCKING_OPTIONS))
+
+
+def _exhaustive(spec: PlanSpec, ev) -> tuple:
+    import itertools
+
+    idx = [i for i, w in enumerate(spec.workloads) if not w.service]
+    best_c, best_o = None, None
+    for shapes in itertools.product(*(range(len(w.shapes)) for w in spec.workloads)):
+        for order in itertools.permutations(idx):
+            for pl in PLACEMENT_OPTIONS:
+                for bl in BLOCKING_OPTIONS:
+                    c = Candidate(shapes, order, pl, bl)
+                    o = ev(c)
+                    if best_o is None or o.score < best_o.score - 1e-9:
+                        best_c, best_o = c, o
+    return best_c, best_o
+
+
+def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True,
+             exact_limit: int = EXACT_LIMIT) -> Plan:
+    """Search allocations for `spec` and return the best plan found (deterministic for a seed).
+
+    Seeds (shape rule x priority order x scheduler setting) give a starting set; an iterated local
+    search then spends `budget` evaluations on random and directed moves from the current plan,
+    restarting from a perturbed elite seed whenever it stalls."""
     t0 = time.perf_counter()
     W = spec.workloads
     cache: dict = {}
@@ -623,47 +881,71 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         return cache[k]
 
     n_shapes = tuple(0 for _ in W)
-    baseline = ev(Candidate(n_shapes, _orders(spec, n_shapes)["as written"], "firstfit", "strict"))
+    naive = Candidate(n_shapes, _orders(spec, n_shapes)["as written"], "firstfit", "strict")
+    baseline = ev(naive)
 
-    best_c = Candidate(n_shapes, _orders(spec, n_shapes)["as written"], "firstfit", "strict")
-    best_o, best_name = baseline, "naive baseline"  # so a plan is never worse than the baseline
+    best_c, best_o, best_name = naive, baseline, "naive baseline"  # so a plan is never worse than the baseline
+    seeds = [(baseline.score, naive)]
     for sname, shapes in _shape_seeds(spec).items():
         for oname, order in _orders(spec, shapes).items():
-            for pl, bl in (("binpack", "backfill"), ("topology", "backfill"), ("binpack", "skip")):
+            for pl, bl in SEED_SETTINGS:
                 c = Candidate(shapes, order, pl, bl)
                 o = ev(c)
-                if best_o is None or o.score < best_o.score - 1e-9:
+                seeds.append((o.score, c))
+                if o.score < best_o.score - 1e-9:
                     best_c, best_o, best_name = c, o, f"{sname} / {oname}"
     trace.append((len(cache), best_o.score))
+    elites = []
+    for sc, c in sorted(seeds, key=lambda x: x[0]):
+        if all(c.key() != e.key() for e in elites):
+            elites.append(c)
+        if len(elites) == 4:
+            break
 
+    exact = decision_space(spec) <= exact_limit
+    if exact:  # small enough: try every allocation, so the result is optimal within the model
+        c, o = _exhaustive(spec, ev)
+        if o.score < best_o.score - 1e-9:
+            best_c, best_o = c, o
+        best_name = "exhaustive search (optimal)"
+        budget = 0
     rng = random.Random(seed)
     elastic = [i for i, w in enumerate(W) if w.elastic]
-    for _ in range(budget):
-        c = best_c
-        r = rng.random()
-        if elastic and r < 0.45:
-            i = rng.choice(elastic)
-            sh = list(c.shapes)
-            sh[i] = max(0, min(len(W[i].shapes) - 1, sh[i] + rng.choice((-1, 1))))
-            c = replace(c, shapes=tuple(sh))
-        elif len(c.order) > 1 and r < 0.9:
-            order = list(c.order)
-            a = rng.randrange(len(order))
-            item = order.pop(a)
-            order.insert(rng.randrange(len(order) + 1), item)
-            c = replace(c, order=tuple(order))
-        elif r < 0.95:
-            c = replace(c, placement=rng.choice(PLACEMENT_OPTIONS))
-        else:
-            c = replace(c, blocking=rng.choice(BLOCKING_OPTIONS))
-        if c.key() == best_c.key():
+    cur_c, cur_o = best_c, best_o
+    stall, restarts = 0, 0
+    patience = max(30, budget // 6)
+    polish_from = int(budget * 0.7)  # the last 30% of the budget only refines the best plan
+    for step in range(budget):
+        if step == polish_from:
+            cur_c, cur_o, stall = best_c, best_o, 0
+        c = None
+        if rng.random() < 0.35:
+            c = _directed_move(spec, cur_c, cur_o, rng)
+        if c is None:
+            c = _random_move(spec, cur_c, rng, elastic)
+        if c.key() == cur_c.key():
+            stall += 1
             continue
         o = ev(c)
         if o.score < best_o.score - 1e-9:
             best_c, best_o = c, o
+            cur_c, cur_o = c, o
+            stall = 0
             trace.append((len(cache), o.score))
-        elif o.score <= best_o.score + 1e-9:
-            best_c, best_o = c, o  # drift across plateaus
+        elif o.score <= cur_o.score + 1e-9:
+            cur_c, cur_o = c, o  # drift across plateaus
+            stall += 1
+        else:
+            stall += 1
+        if stall >= patience and step < polish_from:  # restart: perturb the best plan or an elite seed
+            restarts += 1
+            base = best_c if restarts % 2 else elites[(restarts // 2) % len(elites)]
+            for _ in range(3):
+                base = _random_move(spec, base, rng, elastic)
+            cur_c, cur_o = base, ev(base)
+            stall = 0
+        elif stall >= patience:
+            cur_c, cur_o, stall = best_c, best_o, 0
 
     if verify:
         from .verify import audited_simulate
@@ -674,13 +956,15 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         from .verify import Report
 
         report = Report("not verified")
-    return Plan(spec, best_c, best_o, baseline, best_name, len(cache), time.perf_counter() - t0, report, trace)
+    return Plan(spec, best_c, best_o, baseline, best_name, len(cache), time.perf_counter() - t0, report, trace, exact)
 
 
 def right_size(spec: PlanSpec, budget: int = 150, seed: int = 0, max_nodes: Optional[int] = None) -> tuple:
     """Find the smallest node count on which every workload finishes and meets its deadline.
 
     Returns (nodes, plan), or (None, plan at max_nodes) if no size up to max_nodes works."""
+    if spec.pools:
+        raise SpecError("right-sizing supports a single-pool cluster; size each pool's node count by hand")
     plan = None
     for n in range(1, (max_nodes or spec.cluster.nodes * 4) + 1):
         cfg = replace(spec.cluster, nodes=n)
@@ -713,10 +997,13 @@ def _fmt(v, unit="") -> str:
 
 def render(plan: Plan, width: int = 48) -> str:
     spec, cfg, d = plan.spec, plan.spec.cluster, plan.to_dict()
-    out = [f"Workload plan: {cfg.nodes} nodes x {cfg.gpus_per_node} {spec.gpu.name} "
-           f"({cfg.total_gpus} GPUs, {cfg.topology}), objective: {spec.objective}",
-           f"Searched {plan.evaluations} allocations in {plan.seconds:.1f} s (best seed: {plan.seed_name}); "
-           f"scheduler: {plan.candidate.placement} placement, {plan.candidate.blocking} blocking",
+    where = (" + ".join(f"{p.name}: {p.cfg.nodes} x {p.cfg.gpus_per_node} {p.gpu.name}" for p in spec.pools)
+             + f" ({cfg.total_gpus} GPUs)") if spec.pools else         f"{cfg.nodes} nodes x {cfg.gpus_per_node} {spec.gpu.name} ({cfg.total_gpus} GPUs, {cfg.topology})"
+    out = [f"Workload plan: {where}, objective: {spec.objective}",
+           (f"Tried all {decision_space(spec):,} allocations in {plan.seconds:.1f} s: this plan is optimal within the "
+            f"planner's model; " if plan.exact else
+            f"Searched {plan.evaluations} allocations in {plan.seconds:.1f} s (best seed: {plan.seed_name}); ")
+           + f"scheduler: {plan.candidate.placement} placement, {plan.candidate.blocking} blocking",
            ("Allocation verified: every rule in gpusched.verify holds" if plan.report.ok
             else f"ALLOCATION FAILED VERIFICATION:\n{plan.report}"), ""]
     for w in d["warnings"]:
@@ -763,9 +1050,8 @@ def render(plan: Plan, width: int = 48) -> str:
         ch = plan.improvement(key)
         f = "{:>10,.0f}" if isinstance(a, int) else "{:>10,.1f}"
         out.append(f"  {label:<26}{f.format(a)}{f.format(v)}{'' if ch is None else f'{ch:+.0%}':>9}")
-    if spec.price_per_gpu_hour:
-        out.append(f"  {'cost of finite jobs':<26}{b.gpu_hours * spec.price_per_gpu_hour:>10,.0f}"
-                   f"{o.gpu_hours * spec.price_per_gpu_hour:>10,.0f}")
+    if spec.priced:
+        out.append(f"  {'cost of finite jobs':<26}{b.cost:>10,.0f}{o.cost:>10,.0f}")
 
     out += ["", "How each workload was sized:"]
     for r in d["workloads"]:
@@ -781,6 +1067,8 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
         p.add_argument("spec", help="workload description (JSON)")
     p.add_argument("--objective", choices=OBJECTIVES, help="override the description's objective")
     p.add_argument("--budget", type=int, default=300, help="local-search steps after the seeds (default 300)")
+    p.add_argument("--exact-limit", type=int, default=EXACT_LIMIT,
+                   help=f"try every allocation when there are at most this many (default {EXACT_LIMIT:,}; 0 = never)")
     p.add_argument("--seed", type=int, default=0, help="random seed of the search")
     p.add_argument("--right-size", action="store_true", help="find the smallest cluster that meets every deadline")
     p.add_argument("--plan-json", metavar="OUT", help="write the plan as JSON")
@@ -804,7 +1092,7 @@ def run(spec_path: str, args) -> int:
             print("error: no cluster size can hold these workloads", file=sys.stderr)
             return 2
     else:
-        plan = optimize(spec, args.budget, args.seed)
+        plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit)
     print(render(plan))
     if args.plan_json:
         with open(args.plan_json, "w", encoding="utf-8") as f:

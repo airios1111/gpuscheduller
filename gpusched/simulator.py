@@ -6,8 +6,10 @@ snapshot) is recorded after each pass so the GUI can replay the run.
 """
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass, field
+from dataclasses import replace as dc_replace
 from typing import Optional
 
 from .model import Cluster, ClusterConfig, Job
@@ -122,17 +124,23 @@ class Simulator:
     def run(self) -> SimResult:
         self.cluster = Cluster.build(self.cfg)
         self.states = {j.id: JobState(j, i, j.duration) for i, j in enumerate(self.jobs)}
-        arrivals = sorted(self.states.values(), key=lambda s: (s.job.arrival, s.seq))
+        for j in self.jobs:
+            unknown = [d for d in j.after if d not in self.states or d == j.id]
+            if unknown:
+                raise ValueError(f"{j.id}: unknown dependencies {unknown}")
+        # Jobs with dependencies are held back until every dependency has finished.
+        self.blocked: dict[str, set] = {s.id: set(s.job.after) for s in self.states.values() if s.job.after}
+        self.arrivals: list = [(s.job.arrival, s.seq, s.id) for s in self.states.values() if s.id not in self.blocked]
+        heapq.heapify(self.arrivals)
         self.queue: list[JobState] = []
         self.running: dict[str, JobState] = {}
         frames: list[Frame] = []
-        ai = 0
 
-        if not arrivals or arrivals[0].job.arrival > 0:
+        if not self.arrivals or self.arrivals[0][0] > 0:
             frames.append(self._frame(0.0, ()))
 
         for _ in range(self.max_events):
-            next_arr = arrivals[ai].job.arrival if ai < len(arrivals) else math.inf
+            next_arr = self.arrivals[0][0] if self.arrivals else math.inf
             next_end = min((s.end_time for s in self.running.values()), default=math.inf)
             t = min(next_arr, next_end)
             if t == math.inf:
@@ -141,9 +149,8 @@ class Simulator:
             for s in sorted(self.running.values(), key=lambda s: (s.end_time, s.seq)):
                 if s.end_time <= t + EPS:
                     self._finish(s, t, events)
-            while ai < len(arrivals) and arrivals[ai].job.arrival <= t + EPS:
-                self._arrive(arrivals[ai], t, events)
-                ai += 1
+            while self.arrivals and self.arrivals[0][0] <= t + EPS:
+                self._arrive(self.states[heapq.heappop(self.arrivals)[2]], t, events)
             if self.sched.gang:
                 self._schedule_gang(t, events)
             else:
@@ -152,6 +159,8 @@ class Simulator:
         else:
             raise RuntimeError("simulation exceeded max_events")
 
+        for sid, deps in self.blocked.items():
+            self.states[sid].reason = f"never released: waiting for {', '.join(sorted(deps))} to finish"
         stuck = [s.id for s in self.queue]
         for sid in stuck:
             s = self.states[sid]
@@ -210,6 +219,14 @@ class Simulator:
         s.end_time = t
         s.history[-1][1] = t
         events.append(f"{s.id} finished")
+        for did in [d for d, deps in self.blocked.items() if s.id in deps]:
+            deps = self.blocked[did]
+            deps.discard(s.id)
+            if not deps:  # every dependency done: release it, arriving no earlier than now
+                del self.blocked[did]
+                d = self.states[did]
+                d.job = dc_replace(d.job, arrival=max(d.job.arrival, t))
+                heapq.heappush(self.arrivals, (d.job.arrival, d.seq, did))
 
     def _preempt(self, v: JobState, t: float, events: list, by: JobState) -> None:
         self.cluster.release(v.id)
@@ -381,7 +398,7 @@ class Simulator:
                 if self._quota_status(s, s.job.gpus_per_pod) == "blocked":
                     s.reason = "waiting for quota"
                     continue
-                p = place_pods(self.cluster, s.job.gpus_per_pod, 1, pol)
+                p = place_pods(self.cluster, s.job.gpus_per_pod, 1, pol, s.job.pool)
                 if p is None:
                     s.reason = f"{placed}/{s.job.pods} pods placed, waiting for GPUs"
                     continue

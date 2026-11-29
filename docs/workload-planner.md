@@ -10,6 +10,7 @@ python main.py --plan examples/workload.json --objective cost    # cheapest plan
 python main.py --plan examples/workload.json --right-size        # smallest cluster that meets every deadline
 python main.py --plan examples/workload.json --plan-json plan.json --emit-jobs jobs.json
 python -m gpusched.planner_suite                                 # the 20-level difficulty suite
+python -m gpusched.planner_bench                                 # vs production-style policies and vs the optimum
 ```
 
 `--emit-jobs` writes ordinary simulator jobs. You can replay them with
@@ -36,12 +37,20 @@ python -m gpusched.planner_suite                                 # the 20-level 
      of replicas for the requested `qps × output_tokens`.
 2. **Allocation.** The discrete-event simulator places each candidate plan with gang scheduling.
    Services start first and hold their GPUs for the whole plan.
-3. **Optimisation.** The search starts from the naive baseline and from 90 seeds. The seeds are
-   5 shape rules (minimum, maximum, scaling knee, deadline fit, fair share), 6 orderings
-   (submission order, EDF, priority, shortest first, largest first, least slack) and
-   3 scheduler settings. Local search then makes `--budget` moves: widen or narrow a shape,
-   move a workload in the priority order, or switch the placement policy or blocking mode.
-   The search is deterministic for a given `--seed`.
+3. **Optimisation.**
+   - **Exact mode.** When the whole decision space (every shape × every priority order ×
+     4 placement policies × 3 blocking modes) has at most `--exact-limit` allocations
+     (default 10,000), the planner tries all of them. The plan it prints is then optimal within
+     its model, and the header says so.
+   - **Search.** Otherwise it starts from the naive baseline and 150 seeds: 5 shape rules
+     (minimum, maximum, scaling knee, deadline fit, fair share) × 6 orderings (submission order,
+     EDF, priority, shortest first, largest first, least slack) × 5 scheduler settings. An iterated
+     local search then spends `--budget` steps. About a third of the moves are *directed*: a late
+     workload (picked in proportion to priority × lateness) is widened or moved earlier, or the
+     workload that finishes last is widened. The rest are random: widen or narrow a shape, move
+     or swap workloads in the order, switch the placement policy or blocking mode. When the
+     search stalls it restarts from a perturbed elite seed or the best plan, and the last 30% of
+     the budget only refines the best plan. The search is deterministic for a given `--seed`.
 4. **Verification.** The winning allocation is re-run through `gpusched.verify.audited_simulate`.
    Every placement decision is checked against its policy, and the run is replayed against all
    the rules in [verification.md](verification.md).
@@ -56,7 +65,7 @@ Every objective treats deadlines as near-hard constraints: one hour of weighted 
 | `deadlines` (default) | weighted mean completion time |
 | `makespan` | time until the last workload finishes |
 | `jct` | weighted mean completion time |
-| `cost` | GPU-hours, which favours narrow and efficient shapes |
+| `cost` | GPU-hours, which favours narrow and efficient shapes; in a cluster with priced pools, money |
 
 ## Description format
 
@@ -75,11 +84,17 @@ Every objective treats deadlines as near-hard constraints: one hour of weighted 
   `{"name", "memory_gb", "tflops", "hbm_tbs"}`.
 - **`topology`** is one of `nvswitch`, `quads`, `pairs` or `pcie`.
 - **`quotas`** enables Kueue-style team quotas, with borrowing.
+- **`pools`** describes a mixed cluster instead (see below).
 - Top-level keys that start with `_` are ignored, so they work as comments.
 
 Every workload takes `name`, `kind`, `priority` (default 1), `deadline_h`, `submit_h`
-(default 0) and `team`. Times are in hours from the start of the plan. Unknown keys are
-rejected, so typos surface as errors.
+(default 0), `team`, `after` and `pool`. Times are in hours from the start of the plan. Unknown
+keys are rejected, so typos surface as errors.
+
+- **`after`** names one workload or a list of them that must finish first ("eval after
+  training"). The workload is held back until every job of every workload it names has
+  finished, then queued. Cycles and dependencies on services are rejected.
+- **`pool`** pins the workload to one pool or a list of pools of a mixed cluster.
 
 | kind | keys | meaning |
 |---|---|---|
@@ -90,6 +105,22 @@ rejected, so typos surface as errors.
 | `inference` | `params_b`, `precision` (`bf16`/`fp8`/`int8`/`int4`/…), `qps`, `output_tokens`, `max_batch`, `kv_cache_gb` | a service sized for its throughput |
 | | `replicas`, `tp`, `hours` | fixed sizing; with `hours`, the service ends |
 | `batch` | `gpus`, `hours`, `count`, `memory_gb` | `count` independent fixed-shape jobs (sweeps, evaluations) |
+
+### Mixed clusters
+
+```json
+"cluster": {"pools": [
+  {"name": "h100", "nodes": 4, "gpus_per_node": 8, "gpu": "H100-80GB", "price_per_gpu_hour": 4.0},
+  {"name": "a100", "nodes": 6, "gpus_per_node": 8, "gpu": "A100-80GB", "price_per_gpu_hour": 1.6}
+]}
+```
+
+Each pool takes the same keys as a uniform cluster. Every workload is sized once per pool it
+may use (memory floor, TFLOP/s and HBM bandwidth of that GPU), and the search chooses among all
+the resulting shapes; a shape never spans pools. Times you measured yourself (`gpu_hours`,
+`gpus` + `hours`, batch `hours`) are taken to be on the first pool's GPU, and other pools scale
+them by peak TFLOP/s. With prices, the `cost` objective minimises money, so a slower, cheaper
+pool wins only when it is cheaper per unit of work. See `examples/mixed-pools.json`.
 
 ## Reading the output
 
@@ -132,7 +163,7 @@ The scorecard also shows the gap to a makespan lower bound
 | 11–15 | hard | priority under scarcity, team quotas, a PCIe-only cluster, 40 GB GPUs with LoRA/QLoRA, services holding most of the cluster |
 | 16–20 | very hard | a busy 16-workload cluster, an oversubscribed week, 405B/70B on H200, 30 workloads on 128 GPUs with quotas, and 45 workloads on 256 GPUs |
 
-Result (`python -m gpusched.planner_suite`, budget 300, about 20 s):
+Result (`python -m gpusched.planner_suite`, budget 300, about 35 s):
 
 | Level | naive → planned misses | weighted lateness h | mean completion h | makespan h |
 |---|---|---|---|---|
@@ -140,16 +171,36 @@ Result (`python -m gpusched.planner_suite`, budget 300, about 20 s):
 | 6 Widen to make it | 1 → 0 | 122 → 0 | 128 → 5.1 | 128 → 5.1 |
 | 12 Team quotas | 2 → 0 | 222 → 0 | 51.8 → 4.2 | 96.0 → 7.7 |
 | 17 Oversubscribed week | 7 → 6 | 964 → 114 | 71.9 → 14.9 | 120 → 41.8 |
-| 19 Large shared cluster | 5 → 0 | 771 → 0 | 43.4 → 4.6 | 205 → 31.1 |
-| 20 Everything at once | 6 → 1 (impossible) | 372 → 6 | 18.1 → 3.7 | 200 → 28.2 |
+| 19 Large shared cluster | 5 → 0 | 771 → 0 | 43.4 → 4.5 | 205 → 18.7 |
+| 20 Everything at once | 6 → 1 (impossible) | 372 → 6 | 18.1 → 4.0 | 200 → 28.2 |
 
-All 20 levels pass, and every allocation verifies.
+All 20 levels pass, and every allocation verifies. Levels 1–11 and 15 are small enough for exact
+mode, so their plans are optimal within the model.
+
+## Benchmark against production-style policies and the optimum
+
+`python -m gpusched.planner_bench` generates random workload descriptions (seeded, so the run is
+reproducible) and answers two questions. The full write-up, with the comparison to Slurm,
+Kubernetes/Kueue, Volcano, Run:ai, Ray and research schedulers, is in
+[planner-comparison.md](planner-comparison.md).
+
+1. **Against production-style policies** that run each job at a sensible user-requested size
+   (its scaling knee, capped to what fits) in a fixed order: FIFO, FIFO with EASY backfill
+   (Slurm's default behaviour), priority, earliest deadline first and shortest job first, the last
+   three with backfill. On 40 random medium descriptions the planner had **54% less weighted
+   lateness** than the best of them (1,302 h vs 2,821 h), 25% fewer deadline misses (96 vs 128),
+   10% lower mean completion and 10% shorter makespan, for 3% more GPU-hours. It produced a
+   better plan than every one of the five policies on all 40 instances.
+2. **Against the optimum.** On 33 small descriptions where every allocation can be enumerated,
+   the planner found the optimum on 32 (mean score gap 2.9%).
 
 ## Limits of the model
 
-- **One GPU type per cluster.** For a mixed fleet, plan each pool separately.
+- **A shape never spans pools,** and right-sizing (`--right-size`) needs a single-pool cluster.
 - **No preemption or migration inside a plan.** A workload keeps its shape for its whole run.
-- **No dependencies between workloads.** To express "eval after training", use `submit_h`.
+- **A plan, not a running scheduler.** The planner decides ahead of time for a known set of
+  workloads; it does not react to failures or new arrivals while the plan runs. Re-plan, or hand
+  the result to a running scheduler (`--emit-jobs`).
 - **Rough sizing.** The figures are first-order estimates (MFU, Amdahl, bandwidth-bound
   decode). To pin a shape to measured numbers, give `gpus` + `hours`, or `gpu_hours` +
   `parallel_fraction`.

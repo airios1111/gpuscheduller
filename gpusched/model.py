@@ -19,6 +19,8 @@ class Job:
 
     Every pod must sit on a single node (as in Kubernetes). `est_duration` is the
     user's runtime estimate, used only by backfill; it defaults to the true duration.
+    `after` lists job ids that must finish before this job is released into the queue;
+    the simulator then moves its arrival to the later of its own arrival and the release.
     """
 
     id: str
@@ -28,6 +30,8 @@ class Job:
     arrival: float = 0.0
     team: str = "default"
     est_duration: Optional[float] = None
+    after: tuple = ()
+    pool: str = ""  # run only on nodes of this pool ("" = any node)
 
     def __post_init__(self) -> None:
         if self.gpus_per_pod < 1:
@@ -51,6 +55,12 @@ class Job:
         d = asdict(self)
         if d["est_duration"] is None:
             del d["est_duration"]
+        if not d["after"]:
+            del d["after"]
+        else:
+            d["after"] = list(d["after"])
+        if not d["pool"]:
+            del d["pool"]
         return d
 
     @classmethod
@@ -63,6 +73,8 @@ class Job:
             arrival=float(d.get("arrival", 0.0)),
             team=str(d.get("team", "default")),
             est_duration=(float(d["est_duration"]) if d.get("est_duration") is not None else None),
+            after=tuple(str(x) for x in d.get("after", ()) or ()),
+            pool=str(d.get("pool", "") or ""),
         )
 
 
@@ -72,6 +84,7 @@ class NodeSpec:
     gpus: int
     domains: tuple  # tuple of tuples of GPU indices sharing an NVLink domain
     rack: int
+    pool: str = ""  # the node pool (GPU type) this node belongs to
 
     def domain_of(self, gpu: int) -> int:
         for i, dom in enumerate(self.domains):
@@ -87,20 +100,48 @@ def make_domains(gpus: int, topology: str) -> tuple:
 
 
 @dataclass(frozen=True)
+class PoolConfig:
+    """A group of identical nodes (one GPU type) inside a mixed cluster."""
+
+    name: str
+    nodes: int
+    gpus_per_node: int = 8
+    topology: str = "nvswitch"
+    nodes_per_rack: int = 4
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("a pool needs a name")
+        if self.nodes < 1 or self.gpus_per_node < 1 or self.nodes_per_rack < 1:
+            raise ValueError(f"pool {self.name}: nodes, gpus_per_node and nodes_per_rack must be >= 1")
+        if self.topology not in TOPOLOGIES.values():
+            raise ValueError(f"pool {self.name}: unknown topology {self.topology!r}")
+
+
+@dataclass(frozen=True)
 class ClusterConfig:
+    """A uniform cluster (nodes x gpus_per_node), or, when `pools` is given, a mixed cluster made
+    of several pools; nodes and gpus_per_node then describe the first pool."""
+
     nodes: int = 2
     gpus_per_node: int = 8
     topology: str = "nvswitch"
     nodes_per_rack: int = 4
+    pools: tuple = ()  # tuple of PoolConfig
 
     def __post_init__(self) -> None:
         if self.nodes < 1 or self.gpus_per_node < 1 or self.nodes_per_rack < 1:
             raise ValueError("nodes, gpus_per_node and nodes_per_rack must be >= 1")
         if self.topology not in TOPOLOGIES.values():
             raise ValueError(f"unknown topology {self.topology!r}")
+        names = [p.name for p in self.pools]
+        if len(names) != len(set(names)):
+            raise ValueError("pool names must be unique")
 
     @property
     def total_gpus(self) -> int:
+        if self.pools:
+            return sum(p.nodes * p.gpus_per_node for p in self.pools)
         return self.nodes * self.gpus_per_node
 
 
@@ -113,11 +154,19 @@ class Cluster:
 
     @classmethod
     def build(cls, cfg: ClusterConfig) -> "Cluster":
-        domains = make_domains(cfg.gpus_per_node, cfg.topology)
-        specs = [
-            NodeSpec(f"n{i}", cfg.gpus_per_node, domains, i // cfg.nodes_per_rack)
-            for i in range(cfg.nodes)
-        ]
+        if not cfg.pools:
+            domains = make_domains(cfg.gpus_per_node, cfg.topology)
+            specs = [
+                NodeSpec(f"n{i}", cfg.gpus_per_node, domains, i // cfg.nodes_per_rack)
+                for i in range(cfg.nodes)
+            ]
+            return cls(specs)
+        specs, rack0 = [], 0
+        for p in cfg.pools:  # pools never share a rack
+            domains = make_domains(p.gpus_per_node, p.topology)
+            for i in range(p.nodes):
+                specs.append(NodeSpec(f"n{len(specs)}", p.gpus_per_node, domains, rack0 + i // p.nodes_per_rack, p.name))
+            rack0 += -(-p.nodes // p.nodes_per_rack)
         return cls(specs)
 
     def clone(self) -> "Cluster":
