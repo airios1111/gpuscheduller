@@ -94,29 +94,9 @@ def random_spec(seed: int, size: str = "medium") -> P.PlanSpec:
 
 
 # --------------------------------------------------------------------------- policies
-def _knee(spec: P.PlanSpec) -> tuple:
-    """Each job at its scaling knee, capped to what fits beside the services (what a user would ask for)."""
-    room = spec.cluster.total_gpus - sum(w.shapes[0].total_gpus for w in spec.workloads if w.service)
-    out = []
-    for w, k in zip(spec.workloads, P._shape_seeds(spec)["scaling knee"]):
-        while k > 0 and not w.service and w.shapes[k].gpus > room:
-            k -= 1
-        out.append(k)
-    return tuple(out)
-
-
 def policy_candidate(spec: P.PlanSpec, name: str) -> P.Candidate:
     """A production-style allocation: user-requested sizes, a fixed queue order and EASY backfill."""
-    shapes = _knee(spec)
-    orders = P._orders(spec, shapes)
-    order, blocking = {
-        "fifo": (orders["arrival"], "strict"),
-        "fifo+backfill": (orders["arrival"], "backfill"),
-        "priority+bf": (orders["priority"], "backfill"),
-        "edf+bf": (orders["earliest deadline"], "backfill"),
-        "sjf+bf": (orders["shortest first"], "backfill"),
-    }[name]
-    return P.Candidate(shapes, order, "firstfit", blocking)
+    return P.policy_candidates(spec)[name]
 
 
 # --------------------------------------------------------------------------- exhaustive optimum

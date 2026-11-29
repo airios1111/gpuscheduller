@@ -455,18 +455,27 @@ class TestReplanning(unittest.TestCase):
             d0 = json.load(f)
         p0 = P.optimize(P.parse_spec(d0)).to_dict()
         d1 = replan.advance(d0, p0, 4.0)
-        self.assertEqual(sorted(d1["_replanned"]["finished"]), ["code-8b-lora", "hparam-sweep"])
-        (r,) = d1["running"]
-        self.assertEqual((r["name"], r["gpus"], sorted(r["nodes"])), ("llama-70b-sft", 24, ["n1", "n2", "n3"]))
-        self.assertAlmostEqual(r["remaining_h"], 8.4267 - 4.0, places=2)
+        rows = {w["name"]: w for w in p0["workloads"]}
+        done = sorted(n for n, w in rows.items() if w["end_h"] is not None and w["end_h"] <= 4.0)
+        self.assertEqual(sorted(d1["_replanned"]["finished"]), done)
+        self.assertTrue(done)
+        live = {n for n, w in rows.items() if w["start_h"] is not None and w["start_h"] < 4.0
+                and (w["end_h"] is None or w["end_h"] > 4.0) and w["kind"] != "inference"}
+        self.assertEqual({r["name"].split("#")[0] for r in d1.get("running", [])}, live)
+        (r,) = [r for r in d1["running"] if r["name"] == "llama-70b-sft"]
+        w = rows["llama-70b-sft"]
+        self.assertEqual((r["gpus"], sorted(r["nodes"])), (w["gpus"], sorted(w["nodes"])))
+        self.assertAlmostEqual(r["remaining_h"], w["end_h"] - 4.0, places=2)
         p1 = P.optimize(P.parse_spec(d1))
         self.assertTrue(p1.report.ok)
         self.assertEqual(p1.best.misses, 0)
         # a node fails: the job running there goes back to the queue
-        d2 = replan.advance(d1, p1.to_dict(), 1.0, down=["n3"])
-        self.assertNotIn("running", d2)
-        self.assertIn("llama-70b-sft", [w["name"] for w in d2["workloads"]])
-        self.assertEqual(d2["cluster"]["unavailable_nodes"], ["n3"])
+        bad = r["nodes"][-1]
+        d2 = replan.advance(d1, p1.to_dict(), 1.0, down=[bad])
+        self.assertNotIn("llama-70b-sft", [x["name"] for x in d2.get("running", [])])
+        self.assertTrue(all(bad not in x.get("nodes", []) for x in d2.get("running", [])))
+        self.assertIn("llama-70b-sft", [x["name"] for x in d2["workloads"]])
+        self.assertEqual(d2["cluster"]["unavailable_nodes"], [bad])
         P.parse_spec(d2)  # still a valid description
 
     def test_verifier_catches_a_pinned_job_moved(self):

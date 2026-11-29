@@ -625,7 +625,10 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
             raise SpecError(f"{d['name']}: names must be unique and must not contain '#'")
         seen.add(d["name"])
         if kind == "training" and "mfu" not in d and mfu_default is not None and d.get("params_b") is not None:
-            m = mfu_default if isinstance(mfu_default, (int, float)) else                 mfu_default.get(d.get("method", "full"), mfu_default.get("default"))
+            if isinstance(mfu_default, (int, float)):
+                m = mfu_default
+            else:
+                m = mfu_default.get(d.get("method", "full"), mfu_default.get("default"))
             if m is not None:
                 d["mfu"] = m  # d is this function's own copy of the workload
         shapes, notes = _size(d, kind, gpu, cfg, pools)
@@ -1047,8 +1050,33 @@ _SEED_PRIORITY = (("deadline fit", "earliest deadline"), ("scaling knee", "earli
                   ("maximum GPUs", "earliest deadline"))
 
 
+def requested_shapes(spec: PlanSpec) -> tuple:
+    """Each job at its scaling knee, capped to what fits beside the services (what a user would ask for)."""
+    room = spec.cluster.total_gpus - sum(w.shapes[0].total_gpus for w in spec.workloads if w.service)
+    out = []
+    for w, k in zip(spec.workloads, _shape_seeds(spec)["scaling knee"]):
+        while k > 0 and not w.service and w.shapes[k].gpus > room:
+            k -= 1
+        out.append(k)
+    return tuple(out)
+
+
+# What production queues do with user-requested sizes: (order, blocking), first-fit placement.
+POLICY_SEEDS = {"fifo": ("arrival", "strict"), "fifo+backfill": ("arrival", "backfill"),
+                "priority+bf": ("priority", "backfill"), "edf+bf": ("earliest deadline", "backfill"),
+                "sjf+bf": ("shortest first", "backfill")}
+
+
+def policy_candidates(spec: PlanSpec, shapes: Optional[tuple] = None) -> dict:
+    shapes = requested_shapes(spec) if shapes is None else shapes
+    orders = _orders(spec, shapes)
+    return {name: Candidate(shapes, orders[o], "firstfit", b) for name, (o, b) in POLICY_SEEDS.items()}
+
+
 def _seed_candidates(spec: PlanSpec, prioritised: bool) -> list:
-    """(name, Candidate) for every seed. Without prioritisation: the original nested order."""
+    """(name, Candidate) for every seed, the production policies first. Without prioritisation the
+    rest keep the original nested order."""
+    policies = [(f"policy {k}", c) for k, c in policy_candidates(spec).items()]
     out = []
     for sname, shapes in _shape_seeds(spec).items():
         for oname, order in _orders(spec, shapes).items():
@@ -1059,11 +1087,12 @@ def _seed_candidates(spec: PlanSpec, prioritised: bool) -> list:
         setting = {k: i for i, k in enumerate(SEED_SETTINGS)}
         out.sort(key=lambda x: (setting[(x[2].placement, x[2].blocking)] > 1, rank.get(x[1], len(rank)),
                                 setting[(x[2].placement, x[2].blocking)]))
-    return [(name, c) for name, _, c in out]
+    return policies + [(name, c) for name, _, c in out]
 
 
 def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True,
-             exact_limit: int = EXACT_LIMIT, time_limit: Optional[float] = None) -> Plan:
+             exact_limit: int = EXACT_LIMIT, time_limit: Optional[float] = None,
+             extra_seeds: Optional[list] = None) -> Plan:
     """Search allocations for `spec` and return the best plan found (deterministic for a seed).
 
     Seeds (shape rule x priority order x scheduler setting) give a starting set; an iterated local
@@ -1095,7 +1124,8 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
 
     best_c, best_o, best_name = naive, baseline, "naive baseline"  # so a plan is never worse than the baseline
     seeds = [(baseline.score, naive)]
-    for name, c in _seed_candidates(spec, prioritised=deadline is not None):
+    named = [(f"given seed {k + 1}", c) for k, c in enumerate(extra_seeds or [])]
+    for name, c in named + _seed_candidates(spec, prioritised=deadline is not None):
         if out_of_time(0.4) and len(seeds) > 1:
             break
         o = ev(c)

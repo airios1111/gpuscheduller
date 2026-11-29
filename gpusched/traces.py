@@ -197,26 +197,18 @@ def requested_candidate(spec: P.PlanSpec, policy: str, requested: list) -> P.Can
     shapes = []
     for w, req in zip(spec.workloads, requested):
         shapes.append(min(range(len(w.shapes)), key=lambda k: (abs(w.shapes[k].gpus - req), k)))
-    shapes = tuple(shapes)
-    orders = P._orders(spec, shapes)
-    order, blocking = {
-        "fifo": (orders["arrival"], "strict"),
-        "fifo+backfill": (orders["arrival"], "backfill"),
-        "priority+bf": (orders["priority"], "backfill"),
-        "edf+bf": (orders["earliest deadline"], "backfill"),
-        "sjf+bf": (orders["shortest first"], "backfill"),
-    }[policy]
-    return P.Candidate(shapes, order, "firstfit", blocking)
+    return P.policy_candidates(spec, tuple(shapes))[policy]
 
 
 def replay(desc: dict, budget: int = 300, time_limit: Optional[float] = None, seed: int = 0) -> dict:
     spec = P.parse_spec(desc)
     requested = [w["gpus"] for w in desc["workloads"]]
-    rows = {}
+    rows, cands = {}, []
     for pol in POLICIES:
-        o = P.evaluate(spec, requested_candidate(spec, pol, requested))
-        rows[pol] = o
-    plan = P.optimize(spec, budget, seed=seed, time_limit=time_limit)
+        c = requested_candidate(spec, pol, requested)
+        rows[pol] = P.evaluate(spec, c)
+        cands.append(c)
+    plan = P.optimize(spec, budget, seed=seed, time_limit=time_limit, extra_seeds=cands)
     rows["planner"] = plan.best
 
     def row(o):
