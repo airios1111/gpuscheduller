@@ -110,8 +110,8 @@ def export_slurm(plan: Plan, outdir: str, time_slack: float = 1.25, account: Opt
         lines.append(f"#SBATCH --time={'UNLIMITED' if s.hours is None else _hms(s.hours * time_slack)}")
         if s.replicas > 1:
             lines.append(f"#SBATCH --array=0-{s.replicas - 1}")
-        if w.team != "default":
-            lines.append(f"#SBATCH --comment=team:{w.team}")
+        meta = [f"workload={w.name}"] + ([f"planned_h={s.hours:.3f}"] if s.hours else []) +             ([f"team={w.team}"] if w.team != "default" else []) + [f"priority={w.priority:g}"]
+        lines.append(f"#SBATCH --comment={','.join(meta)}")  # read back by gpusched.connectors
         lines += ["#SBATCH --output=%x-%A_%a.out" if s.replicas > 1 else "#SBATCH --output=%x-%j.out", ""]
         note = (f"# planned: {s.describe()}, " + (f"rank {r['rank']}, " if r["rank"] else "service, ")
                 + (f"start +{r['start']:.1f} h" if r["start"] is not None else "not scheduled")
@@ -246,8 +246,9 @@ def export_kueue(plan: Plan, outdir: str, namespace: str = "default", queue: str
         labels = {"kueue.x-k8s.io/queue-name": queue,
                   "kueue.x-k8s.io/priority-class": "gpusched-service" if w.service else f"gpusched-rank-{r['rank']}",
                   "app.kubernetes.io/managed-by": "gpusched"}
-        ann = {"gpusched.io/planned-shape": s.describe(),
-               "gpusched.io/planned-start-h": "" if r["start"] is None else f"{r['start']:.2f}"}
+        ann = {"gpusched.io/workload": w.name, "gpusched.io/planned-shape": s.describe(),
+               "gpusched.io/planned-start-h": "" if r["start"] is None else f"{r['start']:.2f}",
+               "gpusched.io/planned-hours": "" if s.hours is None else f"{s.hours:.3f}"}
         if w.after:
             ann["gpusched.io/after"] = ",".join(w.after)
         if w.deadline_h is not None:

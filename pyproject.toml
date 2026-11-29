@@ -15,6 +15,8 @@ dependencies = []
 gpuplan = "gpusched.planner:main"
 gpuplan-serve = "gpusched.plan_service:main"
 gpuplan-replan = "gpusched.replan:main"
+gpuplan-sync = "gpusched.connectors:main"
+gpuplan-calibrate = "gpusched.calibrate:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "gpusched.__version__"}

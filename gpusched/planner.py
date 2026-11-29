@@ -380,7 +380,24 @@ def _parse_gpu(gpu) -> GpuType:
     raise SpecError(f"unknown gpu {gpu!r}; use one of {', '.join(GPU_TYPES)} or a {{memory_gb, tflops}} object")
 
 
-_NODE_KEYS = {"nodes", "gpus_per_node", "gpu", "topology", "nodes_per_rack", "price_per_gpu_hour"}
+def _mig_gpu(gpu: GpuType, profile: str) -> tuple:
+    """A MIG instance as a GPU of its own: (GpuType, instances per physical GPU). Compute and HBM
+    bandwidth scale with the instance's compute and memory slices (7 and 8 per GPU)."""
+    from .mig import GPU_MODELS
+
+    table = {80: GPU_MODELS["A100 / H100 80GB"], 40: GPU_MODELS["A100 40GB"]}.get(int(gpu.memory_gb))
+    if table is None or profile not in table:
+        known = sorted({p for t in GPU_MODELS.values() for p in t})
+        raise SpecError(f"mig_profile {profile!r} is not valid for {gpu.name}; MIG profiles here: {', '.join(known)} "
+                        "(80 GB and 40 GB A100/H100 GPUs)")
+    pr = table[profile]
+    mem = float(profile.split(".")[1].rstrip("gb"))
+    inst = GpuType(f"{gpu.name} MIG {profile}", mem, gpu.tflops * pr.compute / 7, gpu.hbm_tbs * pr.mem_slots / 8)
+    return inst, len(pr.starts)
+
+
+_NODE_KEYS = {"nodes", "gpus_per_node", "gpu", "topology", "nodes_per_rack", "price_per_gpu_hour", "node_names",
+              "mig_profile"}
 
 
 def _parse_uniform(c: dict) -> tuple:
@@ -389,6 +406,15 @@ def _parse_uniform(c: dict) -> tuple:
         raise SpecError(f"unknown cluster keys: {', '.join(sorted(unknown))}")
     gpu = _parse_gpu(c.pop("gpu", "H100-80GB"))
     price = float(c.pop("price_per_gpu_hour", 0.0))
+    names = c.pop("node_names", None)  # real hostnames, in order; used by gpusched.connectors
+    if names is not None and (not isinstance(names, list) or len(names) != int(c.get("nodes", 2))
+                              or len(set(names)) != len(names)):
+        raise SpecError("node_names must list one unique hostname per node")
+    mig = c.pop("mig_profile", None)
+    if mig is not None:
+        gpu, per_gpu = _mig_gpu(gpu, mig)
+        c["gpus_per_node"] = int(c.get("gpus_per_node", 8)) * per_gpu
+        c["topology"] = "pcie"  # MIG instances do not share NVLink with each other
     topo = c.get("topology", "nvswitch")
     c["topology"] = TOPOLOGIES.get(topo, topo)
     try:
