@@ -609,7 +609,7 @@ def sched_config(spec: PlanSpec, cand: Candidate) -> SchedulerConfig:
 
 def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
     if result is None:
-        result = simulate(spec.cluster, build_jobs(spec, cand), sched_config(spec, cand))
+        result = simulate(spec.cluster, build_jobs(spec, cand), sched_config(spec, cand), record_frames=False)
     states = result.jobs
     per, ends, jcts, weights = {}, [], [], []
     tardiness = gpu_hours = cost = 0.0

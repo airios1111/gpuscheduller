@@ -97,7 +97,7 @@ def _place_pods(
         if n is None:
             return None
         gpus = _choose_gpus(cluster.specs[n], free[n], k, policy == "topology")
-        free[n].difference_update(gpus)
+        free[n] = free[n] - set(gpus)  # copy on write: the sets may be the cluster's own
         placement.append((n, gpus))
         used_nodes.append(n)
     return placement
@@ -105,8 +105,12 @@ def _place_pods(
 
 def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str, pool: str = "") -> Optional[Placement]:
     """Place `pods` pods all-or-nothing, on nodes of `pool` if given. Returns None if any pod does not fit."""
-    free_all = [set(cluster.free_gpus(n)) for n in range(len(cluster.specs))]
+    if cluster.free_total < gpus_per_pod * pods:
+        return None  # fast exit: not enough free GPUs in the whole cluster
+    free_all = cluster.free_sets()
     all_nodes = [n for n, s in enumerate(cluster.specs) if not pool or s.pool == pool]
+    if sum(len(free_all[n]) // gpus_per_pod for n in all_nodes) < pods:
+        return None  # not enough room for the pods anywhere: no policy can place them
     if policy == "topology" and pods > 1:
         # Smallest topology domain that fits: try single racks first, tightest first.
         racks: dict[int, list[int]] = {}
@@ -118,11 +122,10 @@ def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str, pool
             key=lambda r: (sum(len(free_all[n]) for n in racks[r]), r),
         )
         for r in rack_order:
-            free = [set(f) for f in free_all]
-            p = _place_pods(cluster, gpus_per_pod, pods, policy, free, racks[r])
+            p = _place_pods(cluster, gpus_per_pod, pods, policy, list(free_all), racks[r])
             if p is not None:
                 return p
-    return _place_pods(cluster, gpus_per_pod, pods, policy, [set(f) for f in free_all], all_nodes)
+    return _place_pods(cluster, gpus_per_pod, pods, policy, list(free_all), all_nodes)
 
 
 def place_job(cluster: Cluster, job: Job, policy: str, pods: Optional[int] = None) -> Optional[Placement]:

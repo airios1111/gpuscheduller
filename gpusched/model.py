@@ -183,6 +183,10 @@ class Cluster:
     def free_count(self, node: int) -> int:
         return sum(1 for o in self.owner[node] if o is None)
 
+    def free_sets(self) -> list:
+        """Free GPU indices per node. Callers must treat the sets as read-only (copy before changing)."""
+        return [set(self.free_gpus(n)) for n in range(len(self.specs))]
+
     @property
     def free_total(self) -> int:
         return sum(self.free_count(n) for n in range(len(self.specs)))
@@ -221,3 +225,57 @@ class Cluster:
                     row[g] = None
                     freed += 1
         return freed
+
+
+class IndexedCluster(Cluster):
+    """A Cluster that keeps its free GPUs and each job's GPUs indexed, so placement and release do not
+    rescan every GPU. Used by the simulator; change it only through allocate() and release()."""
+
+    def __init__(self, specs: list[NodeSpec], owner: Optional[list[list]] = None):
+        super().__init__(specs, owner)
+        self._free = [{g for g, o in enumerate(row) if o is None} for row in self.owner]
+        self._held: dict = {}
+        for n, row in enumerate(self.owner):
+            for g, o in enumerate(row):
+                if o is not None:
+                    self._held.setdefault(o, []).append((n, g))
+        self._free_total = sum(len(f) for f in self._free)
+
+    def clone(self) -> "IndexedCluster":
+        c = IndexedCluster.__new__(IndexedCluster)
+        c.specs = self.specs
+        c.owner = [row[:] for row in self.owner]
+        c._free = [set(f) for f in self._free]
+        c._held = {k: list(v) for k, v in self._held.items()}
+        c._free_total = self._free_total
+        return c
+
+    def free_gpus(self, node: int) -> list[int]:
+        return sorted(self._free[node])
+
+    def free_count(self, node: int) -> int:
+        return len(self._free[node])
+
+    def free_sets(self) -> list:
+        return list(self._free)  # shared, read-only for callers
+
+    @property
+    def free_total(self) -> int:
+        return self._free_total
+
+    def allocate(self, job_id: str, placement: list[tuple[int, tuple]]) -> None:
+        super().allocate(job_id, placement)
+        cells = self._held.setdefault(job_id, [])
+        for node, gpus in placement:
+            self._free[node].difference_update(gpus)
+            self._free_total -= len(gpus)
+            cells.extend((node, g) for g in gpus)
+
+    def release(self, job_id: str) -> int:
+        cells = self._held.pop(job_id, [])
+        for n, g in cells:
+            if self.owner[n][g] == job_id:
+                self.owner[n][g] = None
+                self._free[n].add(g)
+        self._free_total += len(cells)
+        return len(cells)

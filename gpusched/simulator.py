@@ -6,13 +6,14 @@ snapshot) is recorded after each pass so the GUI can replay the run.
 """
 from __future__ import annotations
 
+import bisect
 import heapq
 import math
 from dataclasses import dataclass, field
 from dataclasses import replace as dc_replace
 from typing import Optional
 
-from .model import Cluster, ClusterConfig, Job
+from .model import Cluster, ClusterConfig, IndexedCluster, Job
 from .placement import Placement, can_ever_fit, domains_spanned, max_domain, place_job, place_pods
 
 EPS = 1e-9
@@ -111,7 +112,8 @@ class SimResult:
 
 
 class Simulator:
-    def __init__(self, cluster_cfg: ClusterConfig, jobs: list[Job], sched: SchedulerConfig, max_events: int = 200_000):
+    def __init__(self, cluster_cfg: ClusterConfig, jobs: list[Job], sched: SchedulerConfig, max_events: int = 200_000,
+                 record_frames: bool = True):
         ids = [j.id for j in jobs]
         if len(ids) != len(set(ids)):
             raise ValueError("job ids must be unique")
@@ -119,10 +121,14 @@ class Simulator:
         self.jobs = list(jobs)
         self.sched = sched
         self.max_events = max_events
+        # Frames (a full allocation snapshot after every pass) feed the GUI replay, the metrics and the
+        # verifier. Searches that only need each job's start and end can switch them off: much faster.
+        self.record_frames = record_frames
+        self._fits: dict = {}
 
     # ------------------------------------------------------------------ run
     def run(self) -> SimResult:
-        self.cluster = Cluster.build(self.cfg)
+        self.cluster = IndexedCluster.build(self.cfg)
         self.states = {j.id: JobState(j, i, j.duration) for i, j in enumerate(self.jobs)}
         for j in self.jobs:
             unknown = [d for d in j.after if d not in self.states or d == j.id]
@@ -137,7 +143,8 @@ class Simulator:
         frames: list[Frame] = []
 
         if not self.arrivals or self.arrivals[0][0] > 0:
-            frames.append(self._frame(0.0, ()))
+            if self.record_frames:
+                frames.append(self._frame(0.0, ()))
 
         for _ in range(self.max_events):
             next_arr = self.arrivals[0][0] if self.arrivals else math.inf
@@ -155,7 +162,8 @@ class Simulator:
                 self._schedule_gang(t, events)
             else:
                 self._schedule_pods(t, events)
-            frames.append(self._frame(t, events))
+            if self.record_frames:
+                frames.append(self._frame(t, events))
         else:
             raise RuntimeError("simulation exceeded max_events")
 
@@ -171,12 +179,15 @@ class Simulator:
                                last.events + (f"DEADLOCK/STARVATION: {', '.join(stuck)} can never start",),
                                {sid: self.states[sid].reason for sid in stuck})
         result = SimResult(self.cfg, self.sched, self.cluster, self.states, frames, stuck)
-        result.metrics = compute_metrics(result)
+        result.metrics = compute_metrics(result) if self.record_frames else {}
         return result
 
     # ------------------------------------------------------------ lifecycle
     def _arrive(self, s: JobState, t: float, events: list) -> None:
-        if not can_ever_fit(self.cluster, s.job):
+        key = (s.job.gpus_per_pod, s.job.pods, s.job.pool)
+        if key not in self._fits:
+            self._fits[key] = can_ever_fit(self.cluster, s.job)
+        if not self._fits[key]:
             s.status = "unschedulable"
             s.reason = "larger than the cluster (or a pod larger than a node)"
             events.append(f"{s.id} rejected: {s.reason}")
@@ -191,7 +202,7 @@ class Simulator:
                 events.append(f"{s.id} rejected: {s.reason}")
                 return
         s.status = "pending"
-        self.queue.append(s)
+        self._enqueue(s)
         events.append(f"{s.id} arrived ({s.job.pods}x{s.job.gpus_per_pod} GPUs, team {s.job.team})")
 
     def _start(self, s: JobState, placement: Optional[Placement], t: float, events: list, how: str = "started") -> None:
@@ -238,7 +249,7 @@ class Simulator:
         v.end_time = None
         v.history[-1][1] = t
         v.reason = f"preempted by {by.id} (quota reclaim)"
-        self.queue.append(v)
+        self._enqueue(v)
         events.append(f"{v.id} preempted to reclaim quota for {by.id}")
 
     # --------------------------------------------------------------- quota
@@ -265,10 +276,16 @@ class Simulator:
         return "blocked"
 
     # ------------------------------------------------------------ ordering
+    def _enqueue(self, s: JobState) -> None:
+        if self.sched.order == "fifo":  # keep the FIFO queue sorted, so ordering it costs nothing
+            bisect.insort(self.queue, s, key=lambda x: (x.job.arrival, x.seq))
+        else:
+            self.queue.append(s)
+
     def _ordered(self) -> list[JobState]:
         order = self.sched.order
         if order == "fifo":
-            key = lambda s: (s.job.arrival, s.seq)  # noqa: E731
+            return list(self.queue)  # kept sorted by (arrival, seq) in _enqueue
         elif order == "sjf":
             key = lambda s: (self._est_remaining(s), s.job.arrival, s.seq)  # noqa: E731
         elif order == "fair":
@@ -354,30 +371,45 @@ class Simulator:
         return False
 
     def _backfill(self, head: JobState, rest: list, t: float, events: list) -> bool:
+        """EASY backfill: start the first later job that fits now without delaying the head job's
+        reserved start (the shadow time, when enough running jobs will have ended for it to fit)."""
         pol = self.sched.placement
         ends = sorted(((self._est_end(r, t), r.id) for r in self.running.values()))
-        clone = self.cluster.clone()
+        at_shadow = self.cluster.clone()  # the cluster as it will be at the shadow time
         shadow = math.inf
-        for end, rid in ends:
-            clone.release(rid)
-            if place_job(clone, head.job, pol) is not None:
+        for i, (end, rid) in enumerate(ends):
+            at_shadow.release(rid)
+            if place_job(at_shadow, head.job, pol) is not None:
                 shadow = end
+                for end2, rid2 in ends[i + 1:]:  # jobs ending at the same moment are gone too
+                    if end2 > shadow + EPS:
+                        break
+                    at_shadow.release(rid2)
                 break
+        free_now = self.cluster.free_sets()
+        room: dict = {}  # (gpus per pod, pool) -> how many such pods fit right now
+
+        def fits_now(job) -> bool:
+            key = (job.gpus_per_pod, job.pool)
+            if key not in room:
+                room[key] = sum(len(free_now[n]) // job.gpus_per_pod for n, sp in enumerate(self.cluster.specs)
+                                if not job.pool or sp.pool == job.pool)
+            return room[key] >= job.pods
+
         for c in rest:
-            if c.status != "pending" or self._quota_status(c, c.job.total_gpus) == "blocked":
+            if c.status != "pending" or not fits_now(c.job):
+                continue
+            if self._quota_status(c, c.job.total_gpus) == "blocked":
                 continue
             p = place_job(self.cluster, c.job, pol)
             if p is None:
                 continue
-            if shadow != math.inf:
-                trial = self.cluster.clone()
-                trial.allocate(c.id, p)
-                for end, rid in ends:
-                    if end <= shadow + EPS:
-                        trial.release(rid)
-                if t + self._est_remaining(c) <= shadow + EPS:
-                    trial.release(c.id)
-                if place_job(trial, head.job, pol) is None:
+            if shadow != math.inf and t + self._est_remaining(c) > shadow + EPS:
+                # c is still running at the shadow time: the head job must fit beside it.
+                at_shadow.allocate(c.id, p)
+                ok = place_job(at_shadow, head.job, pol) is not None
+                at_shadow.release(c.id)
+                if not ok:
                     continue  # would delay the head job's reservation
             self._start(c, p, t, events, how=f"backfilled (ahead of {head.id})")
             return True
@@ -505,5 +537,5 @@ NUMERIC_METRICS = [
 ]
 
 
-def simulate(cluster_cfg: ClusterConfig, jobs: list[Job], sched: SchedulerConfig) -> SimResult:
-    return Simulator(cluster_cfg, jobs, sched).run()
+def simulate(cluster_cfg: ClusterConfig, jobs: list[Job], sched: SchedulerConfig, record_frames: bool = True) -> SimResult:
+    return Simulator(cluster_cfg, jobs, sched, record_frames=record_frames).run()
