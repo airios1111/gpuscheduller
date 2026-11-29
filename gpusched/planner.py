@@ -67,6 +67,7 @@ TRAIN_METHODS = {
     "qlora": (0.7, 2 / 3),  # 4-bit frozen weights + adapters
 }
 OBJECTIVES = ("deadlines", "makespan", "jct", "cost")
+PLANNING_KEYS = {"duration_margin", "mfu", "duration_cv"}
 SCHEMA_VERSION = 1  # the description format; gpusched/schema/workload-description.schema.json
 SERVICE_HOURS = 1e6  # duration given to services that run for the whole plan
 PLACEMENT_OPTIONS = ("binpack", "topology", "spread", "firstfit")
@@ -527,8 +528,16 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
         raise SpecError("quotas must map team names to GPU counts")
 
     planning = data.get("planning", {})
-    if not isinstance(planning, dict) or set(planning) - {"duration_margin"}:
-        raise SpecError("planning takes only duration_margin")
+    if not isinstance(planning, dict) or set(planning) - PLANNING_KEYS:
+        raise SpecError(f"planning takes only {', '.join(sorted(PLANNING_KEYS))}")
+    mfu_default = planning.get("mfu")  # calibrated MFU: a number, or one per training method
+    if mfu_default is not None:
+        ok = isinstance(mfu_default, (int, float)) or (
+            isinstance(mfu_default, dict) and set(mfu_default) <= set(TRAIN_METHODS) | {"default"}
+            and all(isinstance(v, (int, float)) for v in mfu_default.values()))
+        if not ok or any(not 0 < v <= 1 for v in ([mfu_default] if isinstance(mfu_default, (int, float))
+                                                    else mfu_default.values())):
+            raise SpecError("planning.mfu must be a number in (0, 1] or {method: number} (full, lora, qlora, default)")
     margin = _num(planning, "duration_margin", 1.0)
     if margin < 1:
         raise SpecError("planning.duration_margin must be >= 1 (plan for jobs running longer, not shorter)")
@@ -561,6 +570,10 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
         if d["name"] in seen or "#" in str(d["name"]):
             raise SpecError(f"{d['name']}: names must be unique and must not contain '#'")
         seen.add(d["name"])
+        if kind == "training" and "mfu" not in d and mfu_default is not None and d.get("params_b") is not None:
+            m = mfu_default if isinstance(mfu_default, (int, float)) else                 mfu_default.get(d.get("method", "full"), mfu_default.get("default"))
+            if m is not None:
+                d["mfu"] = m  # d is this function's own copy of the workload
         shapes, notes = _size(d, kind, gpu, cfg, pools)
         if margin != 1:
             shapes = [replace(x, hours=round(x.hours * margin, 4)) if x.hours else x for x in shapes]
@@ -1231,14 +1244,24 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
     p.add_argument("--right-size", action="store_true", help="find the smallest cluster that meets every deadline")
     p.add_argument("--plan-json", metavar="OUT", help="write the plan as JSON")
     p.add_argument("--emit-jobs", metavar="OUT", help="write the planned jobs for `main.py --cli --jobs`")
+    p.add_argument("--calibration", metavar="FILE",
+                   help="calibration from python -m gpusched.calibrate: measured MFU per training method")
     p.add_argument("--export", choices=("slurm", "kueue"), help="write the plan for a production scheduler")
     p.add_argument("--export-dir", metavar="DIR", help="where --export writes (default: plan-<format>)")
 
 
 def run(spec_path: str, args) -> int:
     try:
-        spec = load_spec(spec_path, args.objective)
-    except (OSError, SpecError) as e:
+        if getattr(args, "calibration", None):
+            with open(spec_path, encoding="utf-8") as f:
+                data = json.load(f)
+            with open(args.calibration, encoding="utf-8") as f:
+                cal = json.load(f)
+            data.setdefault("planning", {}).update(cal.get("planning", {}))
+            spec = parse_spec(data, args.objective)
+        else:
+            spec = load_spec(spec_path, args.objective)
+    except (OSError, SpecError, json.JSONDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     if args.right_size:

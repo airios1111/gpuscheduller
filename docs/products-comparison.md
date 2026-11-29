@@ -20,7 +20,7 @@ Ten widely used products, plus gpusched, fall into four groups: HPC batch schedu
 | Amazon SageMaker HyperPod task governance | managed GPU platform | AWS service, built on Kueue | team quotas, borrowing, priority preemption with checkpointing | job size |
 | Ray (Anyscale) | compute framework | open source (Apache 2.0); Anyscale is the managed service | task and actor placement; placement groups; autoscaling | job size, deadlines |
 | SkyPilot | cloud launcher | open source (Apache 2.0) | the cheapest available cloud, region and instance for a job | job size, order |
-| **gpusched planner** | offline planner, simulator and verifier, with an API | no licence file in the repository yet | job size, GPU type, order, placement policy, ahead of time; then hands the plan to Slurm or Kueue | running the jobs |
+| **gpusched planner** | offline planner, simulator and verifier, with an API | open source (Apache 2.0) | job size, GPU type, order, placement policy, ahead of time; then hands the plan to Slurm or Kueue | running the jobs |
 
 ## Capability comparison
 
