@@ -386,14 +386,12 @@ class Simulator:
                         break
                     at_shadow.release(rid2)
                 break
-        free_now = self.cluster.free_sets()
         room: dict = {}  # (gpus per pod, pool) -> how many such pods fit right now
 
         def fits_now(job) -> bool:
             key = (job.gpus_per_pod, job.pool)
             if key not in room:
-                room[key] = sum(len(free_now[n]) // job.gpus_per_pod for n, sp in enumerate(self.cluster.specs)
-                                if not job.pool or sp.pool == job.pool)
+                room[key] = self.cluster.pod_capacity(job.gpus_per_pod, job.pool)
             return room[key] >= job.pods
 
         for c in rest:

@@ -363,3 +363,54 @@ class TestSearch(unittest.TestCase):
         s = r["summary"]
         self.assertEqual(s["planner"]["ties_or_beats_best_policy"], 4)
         self.assertLessEqual(s["planner"]["late"], min(s[p]["late"] for p in B.POLICIES) + 1e-6)
+
+
+class TestScale(unittest.TestCase):
+    def _big(self, n, nodes):
+        rng = random.Random(7)
+        w = []
+        for i in range(n):
+            d = {"name": f"w{i:03d}", "kind": "batch", "gpus": rng.choice([1, 2, 4, 8]),
+                 "hours": round(rng.uniform(0.5, 4), 1), "count": rng.randint(1, 3)}
+            if rng.random() < 0.5:
+                d["deadline_h"] = round(rng.uniform(2, 20), 1)
+            w.append(d)
+        return P.parse_spec({"cluster": {"nodes": nodes, "gpus_per_node": 8}, "workloads": w})
+
+    def test_time_limit_returns_a_plan_in_time(self):
+        import time
+        s = self._big(120, 16)
+        t0 = time.perf_counter()
+        plan = P.optimize(s, budget=10_000, time_limit=2.0, verify=False)
+        self.assertLess(time.perf_counter() - t0, 2.0 + 5.0)  # at most one evaluation past the limit
+        self.assertLessEqual(plan.best.score, plan.baseline.score)
+
+    def test_large_report_is_summarised(self):
+        s = self._big(60, 8)
+        text = P.render(P.optimize(s, budget=5, time_limit=2.0))
+        self.assertIn("60 workloads: showing late workloads and services only", text)
+        self.assertNotIn("Timeline", text)
+
+    def test_indexed_cluster_matches_plain_cluster(self):
+        from gpusched.model import Cluster, ClusterConfig, IndexedCluster
+        from gpusched.placement import place_pods
+
+        rng = random.Random(3)
+        cfg = ClusterConfig(6, 8, "quads", 2)
+        fast, plain = IndexedCluster.build(cfg), Cluster.build(cfg)
+        live = []
+        for step in range(400):
+            if live and rng.random() < 0.4:
+                jid = live.pop(rng.randrange(len(live)))
+                self.assertEqual(fast.release(jid), plain.release(jid))
+                continue
+            k, pods, pol = rng.choice([1, 2, 4, 8]), rng.choice([1, 1, 2]), rng.choice(["firstfit", "binpack", "spread", "topology"])
+            a, b = place_pods(fast, k, pods, pol), place_pods(plain, k, pods, pol)
+            self.assertEqual(a, b, (step, k, pods, pol))
+            self.assertEqual(fast.pod_capacity(k), plain.pod_capacity(k))
+            if a:
+                fast.allocate(f"j{step}", a)
+                plain.allocate(f"j{step}", b)
+                live.append(f"j{step}")
+            self.assertEqual(fast.owner, plain.owner)
+            self.assertEqual(fast.free_total, plain.free_total)

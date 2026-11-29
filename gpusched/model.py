@@ -187,6 +187,10 @@ class Cluster:
         """Free GPU indices per node. Callers must treat the sets as read-only (copy before changing)."""
         return [set(self.free_gpus(n)) for n in range(len(self.specs))]
 
+    def pod_capacity(self, gpus_per_pod: int, pool: str = "") -> int:
+        """How many pods of `gpus_per_pod` GPUs fit right now (each inside one node of `pool`, if given)."""
+        return sum(self.free_count(n) // gpus_per_pod for n, s in enumerate(self.specs) if not pool or s.pool == pool)
+
     @property
     def free_total(self) -> int:
         return sum(self.free_count(n) for n in range(len(self.specs)))
@@ -240,6 +244,41 @@ class IndexedCluster(Cluster):
                 if o is not None:
                     self._held.setdefault(o, []).append((n, g))
         self._free_total = sum(len(f) for f in self._free)
+        # For each pool ("" = the whole cluster): free GPU count -> the nodes with that many free GPUs.
+        # Capacity and single-pod placement then cost O(GPUs per node), not O(nodes).
+        self._buckets: dict = {}
+        for n, s in enumerate(self.specs):
+            for p in {"", s.pool}:
+                self._buckets.setdefault(p, {}).setdefault(len(self._free[n]), set()).add(n)
+
+    def _move(self, node: int, before: int, after: int) -> None:
+        for p in {"", self.specs[node].pool}:
+            b = self._buckets[p]
+            b[before].discard(node)
+            b.setdefault(after, set()).add(node)
+
+    def pod_capacity(self, gpus_per_pod: int, pool: str = "") -> int:
+        b = self._buckets.get(pool)
+        if b is None:
+            return 0
+        return sum(len(ns) * (f // gpus_per_pod) for f, ns in b.items() if f >= gpus_per_pod)
+
+    def best_node(self, k: int, policy: str, pool: str = "") -> Optional[int]:
+        """The node a single k-GPU pod goes to under first-fit, best-fit (binpack) or spread,
+        exactly as placement._pick_node chooses it (ties: the lowest node index)."""
+        b = self._buckets.get(pool)
+        if not b:
+            return None
+        sizes = [f for f, ns in b.items() if f >= k and ns]
+        if not sizes:
+            return None
+        if policy == "firstfit":
+            return min(min(b[f]) for f in sizes)
+        if policy == "binpack":
+            return min(b[min(sizes)])
+        if policy == "spread":
+            return min(b[max(sizes)])
+        raise ValueError(policy)
 
     def clone(self) -> "IndexedCluster":
         c = IndexedCluster.__new__(IndexedCluster)
@@ -248,6 +287,7 @@ class IndexedCluster(Cluster):
         c._free = [set(f) for f in self._free]
         c._held = {k: list(v) for k, v in self._held.items()}
         c._free_total = self._free_total
+        c._buckets = {p: {f: set(ns) for f, ns in b.items()} for p, b in self._buckets.items()}
         return c
 
     def free_gpus(self, node: int) -> list[int]:
@@ -267,7 +307,9 @@ class IndexedCluster(Cluster):
         super().allocate(job_id, placement)
         cells = self._held.setdefault(job_id, [])
         for node, gpus in placement:
+            before = len(self._free[node])
             self._free[node].difference_update(gpus)
+            self._move(node, before, len(self._free[node]))
             self._free_total -= len(gpus)
             cells.extend((node, g) for g in gpus)
 
@@ -276,6 +318,8 @@ class IndexedCluster(Cluster):
         for n, g in cells:
             if self.owner[n][g] == job_id:
                 self.owner[n][g] = None
+                before = len(self._free[n])
                 self._free[n].add(g)
+                self._move(n, before, before + 1)
         self._free_total += len(cells)
         return len(cells)

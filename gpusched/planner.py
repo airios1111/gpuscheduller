@@ -844,6 +844,8 @@ EXACT_LIMIT = 10_000  # enumerate the whole decision space when it has at most t
 def decision_space(spec: PlanSpec) -> int:
     """How many allocations exist: shapes x priority orders x placement policies x blocking modes."""
     n = sum(1 for w in spec.workloads if not w.service)
+    if n > 12:  # n! alone is beyond any exact limit; avoid computing a huge number
+        return 10 ** 12
     return (math.prod(len(w.shapes) for w in spec.workloads) * math.factorial(n)
             * len(PLACEMENT_OPTIONS) * len(BLOCKING_OPTIONS))
 
@@ -864,14 +866,45 @@ def _exhaustive(spec: PlanSpec, ev) -> tuple:
     return best_c, best_o
 
 
+# With a time limit, seeds are tried most promising first, so a short search still starts well.
+_SEED_PRIORITY = (("deadline fit", "earliest deadline"), ("scaling knee", "earliest deadline"),
+                  ("deadline fit", "least slack"), ("scaling knee", "priority"), ("fair share", "earliest deadline"),
+                  ("scaling knee", "shortest first"), ("minimum GPUs", "earliest deadline"),
+                  ("maximum GPUs", "earliest deadline"))
+
+
+def _seed_candidates(spec: PlanSpec, prioritised: bool) -> list:
+    """(name, Candidate) for every seed. Without prioritisation: the original nested order."""
+    out = []
+    for sname, shapes in _shape_seeds(spec).items():
+        for oname, order in _orders(spec, shapes).items():
+            for pl, bl in SEED_SETTINGS:
+                out.append((f"{sname} / {oname}", (sname, oname), Candidate(shapes, order, pl, bl)))
+    if prioritised:
+        rank = {k: i for i, k in enumerate(_SEED_PRIORITY)}
+        setting = {k: i for i, k in enumerate(SEED_SETTINGS)}
+        out.sort(key=lambda x: (setting[(x[2].placement, x[2].blocking)] > 1, rank.get(x[1], len(rank)),
+                                setting[(x[2].placement, x[2].blocking)]))
+    return [(name, c) for name, _, c in out]
+
+
 def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True,
-             exact_limit: int = EXACT_LIMIT) -> Plan:
+             exact_limit: int = EXACT_LIMIT, time_limit: Optional[float] = None) -> Plan:
     """Search allocations for `spec` and return the best plan found (deterministic for a seed).
 
     Seeds (shape rule x priority order x scheduler setting) give a starting set; an iterated local
     search then spends `budget` evaluations on random and directed moves from the current plan,
-    restarting from a perturbed elite seed whenever it stalls."""
+    restarting from a perturbed elite seed whenever it stalls.
+
+    `time_limit` (seconds) bounds the whole search, for large clusters: seeds are then tried most
+    promising first, at most 40% of the time goes to seeds, and the search stops when time runs out.
+    The best plan found so far is always returned (never worse than the naive baseline). With a time
+    limit the result depends on machine speed; without one it is fully deterministic."""
     t0 = time.perf_counter()
+    deadline = None if time_limit is None else t0 + time_limit
+
+    def out_of_time(fraction: float = 1.0) -> bool:
+        return deadline is not None and time.perf_counter() - t0 >= fraction * time_limit
     W = spec.workloads
     cache: dict = {}
     trace: list = []
@@ -888,14 +921,13 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
 
     best_c, best_o, best_name = naive, baseline, "naive baseline"  # so a plan is never worse than the baseline
     seeds = [(baseline.score, naive)]
-    for sname, shapes in _shape_seeds(spec).items():
-        for oname, order in _orders(spec, shapes).items():
-            for pl, bl in SEED_SETTINGS:
-                c = Candidate(shapes, order, pl, bl)
-                o = ev(c)
-                seeds.append((o.score, c))
-                if o.score < best_o.score - 1e-9:
-                    best_c, best_o, best_name = c, o, f"{sname} / {oname}"
+    for name, c in _seed_candidates(spec, prioritised=deadline is not None):
+        if out_of_time(0.4) and len(seeds) > 1:
+            break
+        o = ev(c)
+        seeds.append((o.score, c))
+        if o.score < best_o.score - 1e-9:
+            best_c, best_o, best_name = c, o, name
     trace.append((len(cache), best_o.score))
     elites = []
     for sc, c in sorted(seeds, key=lambda x: x[0]):
@@ -904,7 +936,7 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         if len(elites) == 4:
             break
 
-    exact = decision_space(spec) <= exact_limit
+    exact = decision_space(spec) <= exact_limit and deadline is None
     if exact:  # small enough: try every allocation, so the result is optimal within the model
         c, o = _exhaustive(spec, ev)
         if o.score < best_o.score - 1e-9:
@@ -918,6 +950,8 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
     patience = max(30, budget // 6)
     polish_from = int(budget * 0.7)  # the last 30% of the budget only refines the best plan
     for step in range(budget):
+        if out_of_time():
+            break
         if step == polish_from:
             cur_c, cur_o, stall = best_c, best_o, 0
         c = None
@@ -997,6 +1031,9 @@ def _fmt(v, unit="") -> str:
     return f"{v:,.1f}{unit}" if isinstance(v, float) else f"{v}{unit}"
 
 
+MAX_ROWS = 40  # above this many workloads the report shows only late workloads and services
+
+
 def render(plan: Plan, width: int = 48) -> str:
     spec, cfg, d = plan.spec, plan.spec.cluster, plan.to_dict()
     where = (" + ".join(f"{p.name}: {p.cfg.nodes} x {p.cfg.gpus_per_node} {p.gpu.name}" for p in spec.pools)
@@ -1010,10 +1047,15 @@ def render(plan: Plan, width: int = 48) -> str:
             else f"ALLOCATION FAILED VERIFICATION:\n{plan.report}"), ""]
     for w in d["warnings"]:
         out.append(f"warning: {w}")
-    hdr = f"{'#':>2}  {'WORKLOAD':<18} {'KIND':<9} {'SHAPE':<22} {'START':>6} {'END':>7} {'DEADLINE':>8}  STATUS"
+    rw = max(2, len(str(len(plan.candidate.order))))  # rank column width
+    hdr = f"{'#':>{rw}}  {'WORKLOAD':<18} {'KIND':<9} {'SHAPE':<22} {'START':>6} {'END':>7} {'DEADLINE':>8}  STATUS"
     out += [hdr, "-" * len(hdr)]
     rank = {i: k for k, i in enumerate(plan.candidate.order, 1)}
-    for i, r in enumerate(d["workloads"]):
+    big = len(d["workloads"]) > MAX_ROWS
+    shown = [i for i, r in enumerate(d["workloads"])
+             if not big or r["deadline_met"] is False or r["kind"] == "inference" or r["end_h"] is None]
+    for i in shown[:MAX_ROWS] if big else shown:
+        r = d["workloads"][i]
         if r["kind"] == "inference" and r["end_h"] is None:
             status = "serving" if r["start_h"] is not None else "NOT PLACED"
         elif r["end_h"] is None or math.isinf(r["end_h"]):
@@ -1024,13 +1066,18 @@ def render(plan: Plan, width: int = 48) -> str:
             status = f"met ({r['deadline_h'] - r['end_h']:.1f} h slack)"
         else:
             status = f"LATE by {r['end_h'] - r['deadline_h']:.1f} h"
-        out.append(f"{rank.get(i, 'S'):>2}  {r['name'][:18]:<18} {r['kind']:<9} {r['shape'][:22]:<22} "
+        out.append(f"{rank.get(i, 'S'):>{rw}}  {r['name'][:18]:<18} {r['kind']:<9} {r['shape'][:22]:<22} "
                    f"{_fmt(r['start_h']):>6} {_fmt(r['end_h']):>7} {_fmt(r['deadline_h']):>8}  {status}")
     out.append("(# = priority rank, S = service, placed first; times in hours)")
+    if big:
+        hidden = len(d["workloads"]) - min(len(shown), MAX_ROWS)
+        out.append(f"({len(d['workloads'])} workloads: showing late workloads and services only; {hidden} more not shown. "
+                   f"Write every row with --plan-json.)")
 
     horizon = max([plan.best.makespan] + [r["deadline_h"] or 0 for r in d["workloads"]]) or 1.0
-    out += ["", f"Timeline 0 .. {horizon:.1f} h  (# running, | deadline)"]
-    for r in d["workloads"]:
+    if not big:
+        out += ["", f"Timeline 0 .. {horizon:.1f} h  (# running, | deadline)"]
+    for r in ([] if big else d["workloads"]):
         line = [" "] * width
         if r["start_h"] is not None:
             a = int(r["start_h"] / horizon * width)
@@ -1055,8 +1102,9 @@ def render(plan: Plan, width: int = 48) -> str:
     if spec.priced:
         out.append(f"  {'cost of finite jobs':<26}{b.cost:>10,.0f}{o.cost:>10,.0f}")
 
-    out += ["", "How each workload was sized:"]
-    for r in d["workloads"]:
+    out += ["", "How each workload was sized:" if not big else
+            "(Sizing notes for each workload are in the --plan-json output.)"]
+    for r in ([] if big else d["workloads"]):
         out.append(f"  {r['name']}: " + "; ".join(r["notes"]))
         if len(r["options"]) > 1:
             out += [f"      option: {o}" for o in r["options"]]
@@ -1069,6 +1117,8 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
         p.add_argument("spec", help="workload description (JSON)")
     p.add_argument("--objective", choices=OBJECTIVES, help="override the description's objective")
     p.add_argument("--budget", type=int, default=300, help="local-search steps after the seeds (default 300)")
+    p.add_argument("--time-limit", type=float, metavar="SECONDS",
+                   help="stop searching after this many seconds and return the best plan so far (large clusters)")
     p.add_argument("--exact-limit", type=int, default=EXACT_LIMIT,
                    help=f"try every allocation when there are at most this many (default {EXACT_LIMIT:,}; 0 = never)")
     p.add_argument("--seed", type=int, default=0, help="random seed of the search")
@@ -1094,7 +1144,7 @@ def run(spec_path: str, args) -> int:
             print("error: no cluster size can hold these workloads", file=sys.stderr)
             return 2
     else:
-        plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit)
+        plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit, time_limit=args.time_limit)
     print(render(plan))
     if args.plan_json:
         with open(args.plan_json, "w", encoding="utf-8") as f:

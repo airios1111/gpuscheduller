@@ -107,10 +107,15 @@ def place_pods(cluster: Cluster, gpus_per_pod: int, pods: int, policy: str, pool
     """Place `pods` pods all-or-nothing, on nodes of `pool` if given. Returns None if any pod does not fit."""
     if cluster.free_total < gpus_per_pod * pods:
         return None  # fast exit: not enough free GPUs in the whole cluster
+    if cluster.pod_capacity(gpus_per_pod, pool) < pods:
+        return None  # not enough room for the pods anywhere: no policy can place them
+    if pods == 1 and policy in ("firstfit", "binpack", "spread") and hasattr(cluster, "best_node"):
+        n = cluster.best_node(gpus_per_pod, policy, pool)  # indexed fast path, same choice as _pick_node
+        if n is None:
+            return None
+        return [(n, _choose_gpus(cluster.specs[n], cluster.free_sets()[n], gpus_per_pod, False))]
     free_all = cluster.free_sets()
     all_nodes = [n for n, s in enumerate(cluster.specs) if not pool or s.pool == pool]
-    if sum(len(free_all[n]) // gpus_per_pod for n in all_nodes) < pods:
-        return None  # not enough room for the pods anywhere: no policy can place them
     if policy == "topology" and pods > 1:
         # Smallest topology domain that fits: try single racks first, tightest first.
         racks: dict[int, list[int]] = {}
