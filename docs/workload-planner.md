@@ -188,7 +188,7 @@ Kubernetes/Kueue, Volcano, Run:ai, Ray and research schedulers, is in
    (its scaling knee, capped to what fits) in a fixed order: FIFO, FIFO with EASY backfill
    (Slurm's default behaviour), priority, earliest deadline first and shortest job first, the last
    three with backfill. On 40 random medium descriptions the planner had **54% less weighted
-   lateness** than the best of them (1,302 h vs 2,821 h), 25% fewer deadline misses (96 vs 128),
+   lateness** than the best of them (1,290 h vs 2,821 h), 26% fewer deadline misses (95 vs 128),
    10% lower mean completion and 10% shorter makespan, for 3% more GPU-hours. It produced a
    better plan than every one of the five policies on all 40 instances.
 2. **Against the optimum.** On 33 small descriptions where every allocation can be enumerated,

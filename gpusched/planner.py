@@ -646,7 +646,9 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
     primary = {"deadlines": mean_jct, "makespan": makespan, "jct": mean_jct, "cost": spend}[spec.objective]
     # Deadlines act as near-hard constraints under every objective: an hour of weighted lateness
     # outweighs any realistic gain in makespan, completion time or GPU-hours.
-    score = 1e9 * unfinished + 1e4 * tardiness + primary + 1e-3 * (makespan + mean_jct)
+    # Tie-breaks: shorter plans, then services that hold fewer GPUs for the whole plan.
+    service_gpus = sum(w.shapes[cand.shapes[i]].total_gpus for i, w in enumerate(spec.workloads) if w.service)
+    score = 1e9 * unfinished + 1e4 * tardiness + primary + 1e-3 * (makespan + mean_jct) + 1e-4 * service_gpus
     return Outcome(score, makespan, mean_jct, tardiness, misses, unfinished, gpu_hours, per, result, cost)
 
 

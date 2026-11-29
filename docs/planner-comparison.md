@@ -92,14 +92,14 @@ costs at most 25% more GPU-hours than the narrowest, capped to what fits beside 
 | Priority + backfill (Slurm multifactor, Kueue priority) | 137 | 2,835 | 13.9 | 38.5 | 29,849 |
 | Earliest deadline first + backfill | 132 | 2,821 | 14.8 | 38.9 | 29,849 |
 | Shortest job first + backfill | 128 | 2,991 | 13.4 | 39.3 | 29,849 |
-| **Planner** (budget 300, ~3 s each) | **96** | **1,302** | **12.0** | **34.8** | 30,782 |
-| Planner, budget 900 (~7 s each) | 91 | 1,196 | 12.0 | n/a | n/a |
+| **Planner** (budget 300, ~3 s each) | **95** | **1,290** | **12.1** | **34.8** | 30,784 |
+| Planner, budget 900 (~6 s each) | 91 | 1,206 | 12.1 | n/a | n/a |
 
 The planner's plan was better than all five policies on **all 40** instances. Against the best
 policy for each metric it had:
 
 - 54% less weighted lateness;
-- 25% fewer misses;
+- 26% fewer misses;
 - 10% lower mean completion;
 - 10% shorter makespan;
 - 3% more GPU-hours: wider shapes scale below 100%, and it pays that only where a deadline or
@@ -132,8 +132,9 @@ than the exact limit, so it was searched heuristically. Raise `--exact-limit` to
 |---|---|---|
 | **Scoring bug fixed.** A job that could only start after a service ended was counted as finished | it let the search "park" a job outside the plan to make room for others | such plans now count as unfinished; the old planner lost to a policy on 1 of 40 instances, the new one on 0 |
 | **Exact mode** | small problems deserve a guarantee, not a heuristic | optimal on 32/33 small instances (was 30); mean gap 41% → 2.9% |
-| **Directed moves**: widen or reorder a late job, widen the last finisher, narrow under the cost objective | random moves waste most evaluations on parts of the plan that are fine | weighted lateness −6% at the same budget; per instance about even with the old search (17 better, 18 worse) |
-| **Swap moves, restarts from elite seeds, a final polish phase; 150 seeds instead of 90** | escape plateaus, then refine the best | suite level 19 makespan 31.1 → 18.7 h; level 14 mean completion 2.9 → 2.3 h; levels 16 and 20 0.1–0.3 h worse on mean completion (seed noise) |
+| **Directed moves**: widen or reorder a late job, widen the last finisher, narrow under the cost objective | random moves waste most evaluations on parts of the plan that are fine | weighted lateness −7% in total at the same budget, but per instance no clear win over the old search (17 better, 22 worse, mostly by fractions of an hour of mean completion); `--budget 900` cuts lateness another 7% |
+| **Swap moves, restarts from elite seeds, a final polish phase; 150 seeds instead of 90** | escape plateaus, then refine the best | suite level 19 makespan 31.1 → 18.7 h; level 14 makespan 3.9 → 3.3 h and mean completion 2.9 → 2.3 h; levels 16 and 20 0.1–0.3 h worse on mean completion |
+| **Tie-break: services that hold fewer GPUs** | a service's GPUs are held all plan, but did not count in the score | no more wider-than-needed service replicas |
 | **Mixed GPU pools** (`cluster.pools`, workload `pool`) | real fleets mix GPU generations at different prices | each job sized per GPU type; the cost objective weighs price against speed; pods never span pools; the verifier checks pool pins |
 | **Dependencies** (`after`) | pipelines (train → eval → fine-tune) are the norm | dependent jobs are held until every dependency finishes; cycles are rejected; a new verifier rule, `dependency` |
 | **`planner_bench`** | "better" needs evidence on instances we did not write | the tables above; a unit test keeps the planner ahead of the policies |
