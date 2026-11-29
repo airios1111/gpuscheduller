@@ -163,3 +163,117 @@ class TestRisk(unittest.TestCase):
         self.assertGreater(r1["p_all_deadlines"], r0["p_all_deadlines"])  # the margin buys safety
         zero = risk.assess(P.optimize(P.parse_spec(d), budget=20), samples=5, cv=0.0)
         self.assertEqual(zero["p_all_deadlines"], 1.0)  # no scatter, nominal times: always met
+
+
+class TestResize(unittest.TestCase):
+    DESC = {"cluster": {"nodes": 4, "gpus_per_node": 8},
+            "running": [{"name": "pretrain", "gpus": 8, "remaining_h": 12, "nodes": ["n0"], "deadline_h": 6,
+                         "priority": 3, "resize": {"checkpoint_h": 0.3, "parallel_fraction": 0.995}}],
+            "workloads": [{"name": "evals", "kind": "batch", "gpus": 1, "hours": 1, "count": 4, "after": "pretrain"}]}
+
+    def test_resize_meets_deadline(self):
+        spec = P.parse_spec(self.DESC)
+        w = spec.workloads[0]
+        self.assertEqual(w.shapes[0].label, "running")
+        self.assertTrue(all(s.label == "resize" for s in w.shapes[1:]))
+        work = 12 * P.speedup(8, 0.995, 8, "nvswitch")
+        s32 = next(s for s in w.shapes if s.gpus == 32)
+        self.assertAlmostEqual(s32.hours, 0.3 + work / P.speedup(32, 0.995, 8, "nvswitch"), places=3)
+        plan = P.optimize(spec)
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        self.assertEqual(plan.best.misses, 0)
+        self.assertEqual(w.shapes[plan.candidate.shapes[0]].label, "resize")
+
+    def test_kept_when_on_time(self):
+        d = json.loads(json.dumps(self.DESC))
+        d["running"][0]["deadline_h"] = 20
+        d["objective"] = "cost"
+        plan = P.optimize(P.parse_spec(d))
+        self.assertEqual(plan.candidate.shapes[0], 0)  # a restart only adds GPU-hours: keep it running
+
+    def test_export_marks_resize(self):
+        import tempfile
+        from gpusched import exporters
+
+        plan = P.optimize(P.parse_spec(self.DESC))
+        with tempfile.TemporaryDirectory() as out:
+            exporters.export_slurm(plan, out)
+            sub = open(os.path.join(out, "submit.sh"), encoding="utf-8").read()
+            self.assertIn("# Resize pretrain", sub)
+            self.assertIn("pretrain.sbatch", sub)
+
+    def test_connector_adds_resize(self):
+        from gpusched import connectors as C
+
+        base = {"cluster": {"nodes": 4}, "workloads": [
+            {"name": "sft", "kind": "training", "gpu_hours": 64, "checkpoint_h": 0.2, "max_gpus": 16}]}
+        now = C.live_description(base, [{"name": "sft", "gpus": 8, "remaining_h": 5}], [])
+        self.assertEqual(now["running"][0]["resize"], {"checkpoint_h": 0.2, "max_gpus": 16})
+        self.assertEqual(now["workloads"], [])
+        P.parse_spec(dict(now, workloads=[{"name": "x", "kind": "batch", "gpus": 1, "hours": 1}]))
+
+
+class TestTraces(unittest.TestCase):
+    def test_generic_trace_replay(self):
+        import csv
+        import random
+        import tempfile
+        from gpusched import traces
+
+        r = random.Random(3)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.csv")
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["job_id", "user", "gpu_num", "submit_time", "duration"])
+                t = 1_600_000_000
+                for k in range(40):
+                    t += r.expovariate(1 / 900)
+                    w.writerow([f"x{k}", f"u{k % 3}", r.choice([1, 2, 4, 8, 12]), int(t), int(r.lognormvariate(8, 1))])
+                w.writerow(["huge", "u0", 1024, t + 10, 3600])
+                w.writerow(["tiny", "u0", 1, t + 20, 30])
+            desc, info = traces.to_description(traces.read_generic(path), nodes=4, max_jobs=30)
+        self.assertEqual(info["jobs"], 30)
+        self.assertEqual(desc["workloads"][0]["submit_h"], 0)
+        self.assertTrue(all(w["gpus"] in (1, 2, 4, 8, 16) for w in desc["workloads"]))  # 12 -> 2 whole nodes
+        rep = traces.replay(desc, budget=60)
+        self.assertTrue(rep["verified"])
+        best = min(rep["rows"][p]["late_h"] for p in traces.POLICIES)
+        self.assertLessEqual(rep["rows"]["planner"]["late_h"], best + 1e-6)
+
+    def test_pai_and_philly_readers(self):
+        import tempfile
+        from gpusched import traces
+
+        with tempfile.TemporaryDirectory() as d:
+            pai = os.path.join(d, "pai.csv")
+            with open(pai, "w", encoding="utf-8") as f:
+                f.write("j1,worker,2,Terminated,100,3700,600,29,50,V100\n"
+                        "j2,worker,1,Failed,100,200,600,29,100,V100\n"
+                        "j3,ps,1,Terminated,100,3700,600,29,,\n")
+            self.assertEqual(traces.read_pai(pai), [{"submit_s": 100.0, "duration_s": 3600.0, "gpus": 1,
+                                                     "name": "j1.worker"}])
+            ph = os.path.join(d, "philly.json")
+            with open(ph, "w", encoding="utf-8") as f:
+                json.dump([{"jobid": "a", "vc": "vc1", "status": "Pass", "submitted_time": "2017-10-03 02:00:00",
+                            "attempts": [{"start_time": "2017-10-03 02:10:00", "end_time": "2017-10-03 04:10:00",
+                                          "detail": [{"ip": "x", "gpus": ["gpu0", "gpu1"]}]}]},
+                           {"jobid": "b", "status": "Killed", "attempts": []}], f)
+            jobs = traces.read_philly(ph)
+        self.assertEqual([(j["gpus"], j["duration_s"], j["team"]) for j in jobs], [(2, 7200.0, "vc1")])
+
+
+class TestRankOrder(unittest.TestCase):
+    def test_late_high_priority_job_jumps_the_queue(self):
+        from gpusched.model import ClusterConfig, Job
+        from gpusched.simulator import SchedulerConfig, simulate
+        from gpusched.verify import audited_simulate
+
+        cfg = ClusterConfig(1, 8, "nvswitch", 1)
+        jobs = [Job("urgent", 8, 1, duration=1, arrival=0.5), Job("a", 8, 1, duration=1, arrival=0),
+                Job("b", 8, 1, duration=1, arrival=0.1)]
+        res = simulate(cfg, jobs, SchedulerConfig(placement="firstfit", order="rank", blocking="strict"))
+        self.assertEqual(res.jobs["urgent"].first_start, 1.0)  # ahead of b, which arrived earlier
+        self.assertEqual(res.jobs["b"].first_start, 2.0)
+        _, report = audited_simulate(cfg, jobs, SchedulerConfig(placement="firstfit", order="rank", blocking="strict"))
+        self.assertTrue(report.ok, report.violations)

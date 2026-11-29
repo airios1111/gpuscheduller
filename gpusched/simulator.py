@@ -22,6 +22,7 @@ QUEUE_ORDERS = {
     "FIFO (arrival order)": "fifo",
     "Shortest job first": "sjf",
     "Fair share (team with least GPUs first)": "fair",
+    "Priority rank (job list order, whenever submitted)": "rank",
 }
 
 BLOCKING_MODES = {
@@ -279,13 +280,15 @@ class Simulator:
     def _enqueue(self, s: JobState) -> None:
         if self.sched.order == "fifo":  # keep the FIFO queue sorted, so ordering it costs nothing
             bisect.insort(self.queue, s, key=lambda x: (x.job.arrival, x.seq))
+        elif self.sched.order == "rank":  # the job list is the priority order, as in Slurm or Kueue
+            bisect.insort(self.queue, s, key=lambda x: x.seq)
         else:
             self.queue.append(s)
 
     def _ordered(self) -> list[JobState]:
         order = self.sched.order
-        if order == "fifo":
-            return list(self.queue)  # kept sorted by (arrival, seq) in _enqueue
+        if order in ("fifo", "rank"):
+            return list(self.queue)  # kept sorted in _enqueue
         elif order == "sjf":
             key = lambda s: (self._est_remaining(s), s.job.arrival, s.seq)  # noqa: E731
         elif order == "fair":

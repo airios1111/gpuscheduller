@@ -238,7 +238,17 @@ def parse_k8s(pods: dict, nodes: dict, hosts: dict, now: Optional[datetime] = No
 def live_description(base: dict, running: list, down: list) -> dict:
     """The base description with the running jobs and unavailable nodes of now."""
     d = copy.deepcopy(base)
+    running = copy.deepcopy(running)
     names = {r["name"] for r in running}
+    by_name = {w.get("name"): w for w in d.get("workloads", [])}
+    for r in running:  # training that can checkpoint may be stopped and restarted at another size
+        w = by_name.get(r["name"])
+        if w and w.get("kind") == "training" and w.get("checkpoint_h") is not None and "resize" not in r:
+            rz = {"checkpoint_h": w["checkpoint_h"]}
+            for k in ("min_gpus", "max_gpus", "parallel_fraction"):
+                if w.get(k) is not None:
+                    rz[k] = w[k]
+            r["resize"] = rz
     d["workloads"] = [w for w in d.get("workloads", []) if w.get("name") not in names]
     d["running"] = running
     c = d.setdefault("cluster", {})

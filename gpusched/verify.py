@@ -44,7 +44,7 @@ RULES = {
     "admission": "a job is rejected if and only if it can never fit (cluster, node or quota limit)",
     "quota": "without borrowing, a team never holds more GPUs than its quota",
     "work-conserving": "after a scheduling pass, the job the policy must consider next does not fit in the free GPUs",
-    "order": "strict FIFO: no job starts while an earlier-arriving job is still waiting",
+    "order": "strict order: no job starts while an earlier-arriving (FIFO) or higher-ranked (rank) job that has arrived is still waiting",
     "policy": "each placement is the one its placement policy prescribes for the GPUs free at that moment",
     # live controller
     "health": "no job runs on a failed GPU",
@@ -226,6 +226,17 @@ def verify_simulation(result: SimResult) -> Report:
                           f"it {'can never' if reject else 'can'} fit")
 
     # --- strict FIFO start order -----------------------------------------------
+    if sched.gang and sched.blocking == "strict" and sched.order == "rank" and not q:
+        # No job starts while a higher-ranked job that had already arrived is still waiting.
+        live = sorted((s for s in jobs.values() if s.status != "unschedulable"), key=lambda s: s.seq)
+        for k, st in enumerate(live):
+            if st.first_start is None:
+                continue
+            for o in live[:k]:
+                if o.job.arrival <= st.first_start + EPS:
+                    rep.check(o.first_start is not None and o.first_start <= st.first_start + EPS, "order",
+                              lambda: f"{st.id} started at {st.first_start:g} while the higher-ranked {o.id} "
+                                      f"(arrived {o.job.arrival:g}) was still waiting")
     if sched.gang and sched.blocking == "strict" and sched.order == "fifo" and not q:
         # First starts must be non-decreasing in arrival order, and nothing may start after an
         # earlier job that never started.
@@ -282,11 +293,12 @@ def verify_simulation(result: SimResult) -> Report:
         # Work conservation: after the pass, the job the policy considers next must not fit.
         if sched.gang and pending:
             cl = Cluster(specs, [list(r) for r in f.owners])
-            waiting = sorted((jobs[x] for x in pending), key=lambda s: (s.job.arrival, s.seq))
+            waiting = sorted((jobs[x] for x in pending),
+                             key=lambda s: (s.job.arrival, s.seq) if sched.order == "fifo" else s.seq)
             eligible = [s for s in waiting if not _quota_blocked(sched, owned, jobs, s.job)]
             if sched.blocking == "skip":
                 must_not_fit = eligible
-            elif sched.order == "fifo":
+            elif sched.order in ("fifo", "rank"):
                 must_not_fit = eligible[:1]
             else:
                 must_not_fit = []

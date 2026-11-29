@@ -77,7 +77,8 @@ _COMMON_KEYS = {"name", "kind", "priority", "deadline_h", "submit_h", "team", "a
                 "command", "image", "env"}  # the last three are only used by the exporters
 _KIND_KEYS = {
     "training": {"params_b", "tokens_b", "method", "mfu", "gpu_hours", "gpus", "hours", "min_gpus", "max_gpus",
-                 "parallel_fraction", "sharding", "activation_gb", "memory_gb"},
+                 "parallel_fraction", "sharding", "activation_gb", "memory_gb",
+                 "checkpoint_h"},  # checkpoint_h: when running, it may be checkpointed and resized
     "inference": {"params_b", "precision", "qps", "output_tokens", "replicas", "tp", "hours", "max_batch",
                   "kv_cache_gb"},
     "batch": {"gpus", "hours", "count", "memory_gb"},
@@ -488,7 +489,9 @@ def _size(d: dict, kind: str, gpu: GpuType, cfg: ClusterConfig, pools: list) -> 
     return shapes, notes
 
 
-_RUNNING_KEYS = {"name", "gpus", "gpus_per_pod", "remaining_h", "priority", "deadline_h", "team", "pool", "nodes"}
+_RUNNING_KEYS = {"name", "gpus", "gpus_per_pod", "remaining_h", "priority", "deadline_h", "team", "pool", "nodes",
+                 "resize"}
+_RESIZE_KEYS = {"checkpoint_h", "min_gpus", "max_gpus", "parallel_fraction"}
 
 
 def _parse_running(items, cfg: ClusterConfig, pools: list, node_gpus: dict, margin: float) -> list:
@@ -522,7 +525,30 @@ def _parse_running(items, cfg: ClusterConfig, pools: list, node_gpus: dict, marg
         shape = Shape(gpus // gpp, gpp, round(hours * margin, 4), pool=pool, label="running")
         notes = [f"already running: {hours:g} h left" + (f", x{margin:g} margin" if margin != 1 else "")
                  + (f", on {', '.join(nodes)}" if nodes else "")]
-        out.append(Workload(name=str(d["name"]), kind="running", shapes=[shape], notes=notes,
+        shapes = [shape]
+        rz = d.get("resize")
+        if rz is not None:
+            # The job may be checkpointed now and restarted at another size: the remaining work in
+            # single-GPU hours is kept, plus the time to save and reload the checkpoint.
+            if not isinstance(rz, dict) or set(rz) - _RESIZE_KEYS:
+                raise SpecError(f"{d['name']}: resize takes {', '.join(sorted(_RESIZE_KEYS))}")
+            p = _num(rz, "parallel_fraction", 0.999)
+            if p > 1:
+                raise SpecError(f"{d['name']}: resize.parallel_fraction must be <= 1")
+            ck = _num(rz, "checkpoint_h", 0.25, strict=False)
+            pcfg = next((pi.cfg for pi in pools if pi.name == pool), cfg)
+            work = hours * speedup(gpus, p, gpn, pcfg.topology)
+            lo = _num(rz, "min_gpus", 1, integer=True)
+            hi = min(pcfg.total_gpus, _num(rz, "max_gpus", pcfg.total_gpus, integer=True))
+            for n in gpu_counts(lo, hi, gpn, pcfg.nodes):
+                if n == gpus:
+                    continue
+                pods, gpp_n = _layout(n, gpn)
+                hrs = (ck + work / speedup(n, p, gpn, pcfg.topology)) * margin
+                shapes.append(Shape(pods, gpp_n, round(hrs, 4), pool=pool, label="resize",
+                                    detail=f"checkpoint, restart on {n} GPUs (+{ck:g} h)"))
+            notes.append(f"may be checkpointed and restarted on {lo}-{hi} GPUs (+{ck:g} h to save and reload)")
+        out.append(Workload(name=str(d["name"]), kind="running", shapes=shapes, notes=notes,
                             priority=_num(d, "priority", 1.0), deadline_h=_num(d, "deadline_h"),
                             team=str(d.get("team", "default")), running=True, nodes=tuple(nodes)))
     return out
@@ -719,16 +745,17 @@ def build_jobs(spec: PlanSpec, cand: Candidate) -> list:
         w = spec.workloads[i]
         s = w.shapes[cand.shapes[i]]
         after = tuple(j for a in w.after for j in ids[a])
+        nodes = () if s.label == "resize" else w.nodes  # a resized job is restarted wherever it fits
         for r in range(s.replicas):
             jobs.append(Job(_job_id(w, r, s), s.gpus_per_pod, s.pods, duration=s.hours or SERVICE_HOURS,
-                            arrival=w.submit_h, team=w.team, after=after, pool=s.pool, nodes=w.nodes))
+                            arrival=w.submit_h, team=w.team, after=after, pool=s.pool, nodes=nodes))
     # Unavailable nodes are held for the whole plan by a placeholder job pinned to each of them.
     down = [Job(f"_down_{n}", spec.node_gpus[n], 1, duration=SERVICE_HOURS, nodes=(n,)) for n in spec.down_nodes]
     return down + jobs
 
 
 def sched_config(spec: PlanSpec, cand: Candidate) -> SchedulerConfig:
-    return SchedulerConfig(placement=cand.placement, order="fifo", blocking=cand.blocking, gang=True,
+    return SchedulerConfig(placement=cand.placement, order="rank", blocking=cand.blocking, gang=True,
                            quotas=spec.quotas, borrowing=True)
 
 
@@ -791,6 +818,7 @@ def _orders(spec: PlanSpec, shapes: tuple) -> dict:
     inf = math.inf
     return {
         "as written": tuple(idx),
+        "arrival": tuple(sorted(idx, key=lambda i: (W[i].submit_h, i))),
         "earliest deadline": tuple(sorted(idx, key=lambda i: (W[i].deadline_h if W[i].deadline_h is not None else inf,
                                                               -W[i].priority, i))),
         "priority": tuple(sorted(idx, key=lambda i: (-W[i].priority, W[i].deadline_h or inf, i))),

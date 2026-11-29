@@ -62,6 +62,15 @@ def _rows(plan: Plan) -> list:
     return out
 
 
+def _kept(r: dict) -> bool:
+    """An already-running job the plan leaves as it is (not submitted again)."""
+    return r["w"].running and r["shape"].label != "resize"
+
+
+def _resized(rows: list) -> list:
+    return [r for r in rows if r["w"].running and r["shape"].label == "resize"]
+
+
 def _waves(rows: list) -> list:
     """Workloads grouped so that every dependency is in an earlier wave (services and running first)."""
     by_name = {r["w"].name: r for r in rows}
@@ -96,7 +105,7 @@ def export_slurm(plan: Plan, outdir: str, time_slack: float = 1.25, account: Opt
     gpn = {p.name: p.cfg.gpus_per_node for p in plan.spec.pools}
     for r in rows:
         w, s = r["w"], r["shape"]
-        if w.running:
+        if _kept(r):
             continue
         node_gpus = gpn.get(s.pool, plan.spec.cluster.gpus_per_node)
         lines = ["#!/bin/bash", f"#SBATCH --job-name={r['safe']}",
@@ -132,15 +141,19 @@ def export_slurm(plan: Plan, outdir: str, time_slack: float = 1.25, account: Opt
     if plan.spec.down_nodes:
         sub.append(f"# Unavailable nodes (drain them in Slurm): {', '.join(plan.spec.down_nodes)}")
     for r in rows:
-        if r["w"].running:
+        if _kept(r):
             sub.append(f"# Already running, not submitted: {r['w'].name}. Jobs that depend on it wait for its "
                        f"Slurm job id: export JID_{r['safe'].replace('-', '_')}=<job id> before running this script.")
+    for r in _resized(rows):
+        sub.append(f"# Resize {r['w'].name}: checkpoint and stop the running job first (for example "
+                   f"scancel --signal=USR1 --full <job id>, then wait for it to exit); it is resubmitted below on "
+                   f"{r['shape'].describe()} and must resume from its checkpoint.")
     sub.append("")
     jid = lambda r: f"JID_{r['safe'].replace('-', '_')}"  # noqa: E731
     by_name = {r["w"].name: r for r in rows}
     for wave in _waves(rows):
         for r in wave:
-            if r["w"].running:
+            if _kept(r):
                 continue
             deps = [by_name[a] for a in r["w"].after if a in by_name]
             opt = []
@@ -241,7 +254,7 @@ def export_kueue(plan: Plan, outdir: str, namespace: str = "default", queue: str
 
     for r in rows:
         w, s = r["w"], r["shape"]
-        if w.running:
+        if _kept(r):
             continue
         labels = {"kueue.x-k8s.io/queue-name": queue,
                   "kueue.x-k8s.io/priority-class": "gpusched-service" if w.service else f"gpusched-rank-{r['rank']}",
@@ -285,10 +298,13 @@ def export_kueue(plan: Plan, outdir: str, namespace: str = "default", queue: str
     if spec.down_nodes:
         lines.append(f"# Unavailable nodes (cordon them): {', '.join(spec.down_nodes)}")
     for r in rows:
-        if r["w"].running:
+        if _kept(r):
             lines.append(f"# Already running, not applied: {r['w'].name}")
+    for r in _resized(rows):
+        lines.append(f"# Resize {r['w'].name}: checkpoint it and delete the running Job first; it is re-applied below on "
+                     f"{r['shape'].describe()} and must resume from its checkpoint.")
     prev: list = []
-    for i, wave in enumerate(_waves([r for r in rows if not r["w"].running])):
+    for i, wave in enumerate(_waves([r for r in rows if not _kept(r)])):
         if prev:
             waits = [r for r in prev if not r["w"].service and any(r["w"].name in x["w"].after for x in wave)]
             for r in waits:

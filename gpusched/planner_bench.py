@@ -110,8 +110,8 @@ def policy_candidate(spec: P.PlanSpec, name: str) -> P.Candidate:
     shapes = _knee(spec)
     orders = P._orders(spec, shapes)
     order, blocking = {
-        "fifo": (orders["as written"], "strict"),
-        "fifo+backfill": (orders["as written"], "backfill"),
+        "fifo": (orders["arrival"], "strict"),
+        "fifo+backfill": (orders["arrival"], "backfill"),
         "priority+bf": (orders["priority"], "backfill"),
         "edf+bf": (orders["earliest deadline"], "backfill"),
         "sjf+bf": (orders["shortest first"], "backfill"),
