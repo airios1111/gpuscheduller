@@ -145,3 +145,21 @@ class TestMig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRisk(unittest.TestCase):
+    def test_probabilities_and_margin(self):
+        from gpusched import risk
+
+        with open(os.path.join(ROOT, "examples", "workload.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        r0 = risk.assess(P.optimize(P.parse_spec(d), budget=60), samples=150)
+        self.assertEqual(r0["samples"], 150)
+        rows = {w["name"]: w for w in r0["workloads"]}
+        self.assertLess(rows["eval-suite"]["p_meet"], 0.9)  # zero slack: at risk
+        self.assertEqual(rows["llama-70b-sft"]["p_meet"], 1.0)
+        d["planning"] = {"duration_margin": 1.2}
+        r1 = risk.assess(P.optimize(P.parse_spec(d), budget=60), samples=150)
+        self.assertGreater(r1["p_all_deadlines"], r0["p_all_deadlines"])  # the margin buys safety
+        zero = risk.assess(P.optimize(P.parse_spec(d), budget=20), samples=5, cv=0.0)
+        self.assertEqual(zero["p_all_deadlines"], 1.0)  # no scatter, nominal times: always met

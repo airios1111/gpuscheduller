@@ -133,7 +133,8 @@ class Service:
     def _options(self, opts: dict) -> dict:
         if not isinstance(opts, dict):
             raise HttpError(400, "options must be an object")
-        unknown = set(opts) - {"objective", "budget", "time_limit", "seed", "exact_limit", "verify"}
+        unknown = set(opts) - {"objective", "budget", "time_limit", "seed", "exact_limit", "verify", "risk_samples",
+                               "workers"}
         if unknown:
             raise HttpError(400, f"unknown options: {', '.join(sorted(unknown))}")
         tl = opts.get("time_limit", self.cfg.default_time_limit)
@@ -144,7 +145,10 @@ class Service:
         budget = opts.get("budget", 300)
         if not isinstance(budget, int) or not 0 <= budget <= 100_000:
             raise HttpError(400, "budget must be an integer from 0 to 100000")
-        return {"objective": opts.get("objective"), "budget": budget, "time_limit": float(tl),
+        risk_samples = opts.get("risk_samples", 0)
+        if not isinstance(risk_samples, int) or not 0 <= risk_samples <= 2000:
+            raise HttpError(400, "risk_samples must be an integer from 0 to 2000")
+        return {"risk_samples": risk_samples, "objective": opts.get("objective"), "budget": budget, "time_limit": float(tl),
                 "seed": int(opts.get("seed", 0)), "exact_limit": int(opts.get("exact_limit", P.EXACT_LIMIT)),
                 "verify": bool(opts.get("verify", True))}
 
@@ -189,6 +193,10 @@ class Service:
         result = plan.to_dict()
         result.update({"plan_id": plan_id, "version": __version__, "seconds": round(seconds, 3),
                        "exact": plan.exact})
+        if opts["risk_samples"]:
+            from . import risk
+
+            result["risk"] = risk.assess(plan, opts["risk_samples"])
         self.plans[plan_id] = result
         while len(self.plans) > self.cfg.keep_plans:
             self.plans.popitem(last=False)

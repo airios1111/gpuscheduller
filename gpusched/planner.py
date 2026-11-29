@@ -175,6 +175,7 @@ class PlanSpec:
     down_nodes: tuple = ()  # node names that are unavailable (failed, cordoned, in maintenance)
     node_gpus: dict = field(default_factory=dict)  # node name -> GPUs, for blocking down nodes
     duration_margin: float = 1.0  # every planned run time is multiplied by this
+    duration_cv: float = 0.2  # spread of real run times around the estimates, for risk assessment
 
     def price(self, pool: str) -> float:
         for p in self.pools:
@@ -565,6 +566,7 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
                                                     else mfu_default.values())):
             raise SpecError("planning.mfu must be a number in (0, 1] or {method: number} (full, lora, qlora, default)")
     margin = _num(planning, "duration_margin", 1.0)
+    cv = _num(planning, "duration_cv", 0.2, strict=False)
     if margin < 1:
         raise SpecError("planning.duration_margin must be >= 1 (plan for jobs running longer, not shorter)")
     from .model import Cluster
@@ -619,7 +621,8 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
     _check_dependencies(workloads)
 
     spec = PlanSpec(cfg, gpu, workloads, objective, price, quotas, raw=data, pools=pools,
-                    down_nodes=tuple(dict.fromkeys(down)), node_gpus=node_gpus, duration_margin=margin)
+                    down_nodes=tuple(dict.fromkeys(down)), node_gpus=node_gpus, duration_margin=margin,
+                    duration_cv=cv)
     reserved = (sum(w.shapes[0].total_gpus for w in workloads if w.service)
                 + sum(node_gpus[n] for n in spec.down_nodes))
     if reserved >= cfg.total_gpus and any(not w.service for w in workloads):
@@ -1270,6 +1273,8 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
     p.add_argument("--right-size", action="store_true", help="find the smallest cluster that meets every deadline")
     p.add_argument("--plan-json", metavar="OUT", help="write the plan as JSON")
     p.add_argument("--emit-jobs", metavar="OUT", help="write the planned jobs for `main.py --cli --jobs`")
+    p.add_argument("--risk", type=int, metavar="N",
+                   help="re-run the plan N times with uncertain run times; report deadline probabilities")
     p.add_argument("--calibration", metavar="FILE",
                    help="calibration from python -m gpusched.calibrate: measured MFU per training method")
     p.add_argument("--export", choices=("slurm", "kueue"), help="write the plan for a production scheduler")
@@ -1303,6 +1308,11 @@ def run(spec_path: str, args) -> int:
     else:
         plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit, time_limit=args.time_limit)
     print(render(plan))
+    if getattr(args, "risk", None):
+        from . import risk
+
+        print()
+        print(risk.render(risk.assess(plan, args.risk)))
     if args.plan_json:
         with open(args.plan_json, "w", encoding="utf-8") as f:
             json.dump(plan.to_dict(), f, indent=2, default=lambda x: None)
