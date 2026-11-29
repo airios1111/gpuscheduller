@@ -20,7 +20,7 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
-from .backend import ECC_UNCORRECTABLE_AT, FAN_CURVES, HBM_BW, IDLE_W, PEAK_TFLOPS, TDP_MAX
+from .backend import ECC_UNCORRECTABLE_AT, FAN_CURVES, HBM_BW, PEAK_TFLOPS, TDP_MAX
 from .jobs import CLASSES
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -455,7 +455,7 @@ class Facility:
                  f"- Utilisation now {k['util_now']:.0f}% (avg {k['util']:.0f}%), supervisor health **{c.sup.health}**",
                  f"- Interactive p95 wait {k['interactive_p95']:.0f}s · batch avg wait {k['batch_wait'] / 60:.1f} min · "
                  f"long max wait {k['long_wait'] / 60:.0f} min",
-                 f"- Queued: " + ", ".join(f"{cl} {k['queued'][cl]}" for cl in CLASSES),
+                 "- Queued: " + ", ".join(f"{cl} {k['queued'][cl]}" for cl in CLASSES),
                  f"- Preemptions/h {k['preempt_per_h']:.1f} · lost work {k['lost_gpu_h']:.1f} GPU-h",
                  f"- Burn rate ${self.cost.last.get('burn_hr', 0):,.0f}/h · spent ${self.cost.spent:,.0f} · "
                  f"{self.cost.last.get('tflops_per_w', 0):.2f} TFLOPS/W · PUE {self.cost.last.get('pue', 0):.2f}",

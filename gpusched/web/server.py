@@ -32,7 +32,7 @@ from ..live.algorithms import QUEUE_POLICIES, eff_priority
 from ..live.controller import LiveController, fmt_time
 from ..live.env import SCENARIOS, SimEnvironment
 from ..live.facility import WORKLOAD_PROFILES
-from ..live.jobs import CLASS_LABELS, CLASSES, DEFAULT_PRIORITY
+from ..live.jobs import CLASS_LABELS, CLASSES
 from ..placement import PLACEMENTS
 from . import modules
 

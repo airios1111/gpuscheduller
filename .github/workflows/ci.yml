@@ -11,7 +11,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m compileall -q gpusched tools tests
+      - run: python -m compileall -q gpusched tests main.py
+      - name: Lint (pyflakes rules; the doc generators in tools/ need Python 3.12+ and are linted on 3.12+)
+        run: |
+          pip install ruff
+          ruff check --select F,E9 --target-version py310 --line-length 120 gpusched tests main.py             tools/build_handbook.py tools/gpu_cli.py tools/make_colab.py tools/studybook_*.py
       - run: python -m unittest discover tests
   package:
     runs-on: ubuntu-latest

@@ -17,7 +17,7 @@ import argparse
 import sys
 from dataclasses import replace
 
-from gpusched.model import TOPOLOGIES, ClusterConfig
+from gpusched.model import TOPOLOGIES
 from gpusched.placement import PLACEMENTS
 from gpusched.simulator import BLOCKING_MODES, QUEUE_ORDERS, simulate
 from gpusched.workloads import PRESETS, load_jobs

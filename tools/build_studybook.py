@@ -673,7 +673,7 @@ aging, batch = SRPT with the optimizer, long-running = priority + aging in stric
 {formula("Priority with aging", "<i>π</i><sub>eff</sub> = <i>π</i> + <i>w</i><sub>age</sub> · " + fr("<i>t</i><sub>wait</sub>", "60 s"),
              "<i>π</i> = base priority (interactive 80, batch 50, long 30), <i>w</i><sub>age</sub> = priority points per minute of waiting (default 0.5). "
              "Aging makes starvation impossible: every job eventually outranks newcomers.")}
-{example("aging", f"<p>A batch job (π = 50) that has waited 60 min has π<sub>eff</sub> = 50 + 0.5·60 = <b>80</b>, equal to a newly arrived interactive job. "
+{example("aging", "<p>A batch job (π = 50) that has waited 60 min has π<sub>eff</sub> = 50 + 0.5·60 = <b>80</b>, equal to a newly arrived interactive job. "
                     "It also becomes eligible to preempt lower effective-priority work.</p>")}
 {formula("SRPT: shortest remaining processing time", "key = <i>t̂</i><sub>remaining</sub> × GPUs",
              "Orders by remaining GPU-time. Optimal for mean wait on one server when estimates are exact; can starve big jobs, which is why the batch agent adds the starvation guard.")}

@@ -26,7 +26,6 @@ import time
 from typing import Optional
 
 from ..model import NodeSpec
-from .node import STOPPED
 
 UNSUPPORTED = "not possible on real hardware (simulator only)"
 

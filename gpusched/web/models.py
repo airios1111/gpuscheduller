@@ -325,7 +325,6 @@ def b03_mig(model="A100 40GB", gpus=4, p7=0, p4=1, p3=2, p2=1, p1=3):
 def b05_power(gpu="H100 SXM", tdp=700):
     spec = GPUS[gpu]
     caps = list(range(200, 701, 25))
-    idle = 70.0
 
     def perf(cap):
         return power_perf(cap)

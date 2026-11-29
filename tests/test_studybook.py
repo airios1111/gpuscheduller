@@ -7,11 +7,17 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-import build_studybook as SB  # noqa: E402
 from gpusched.live.backend import power_perf  # noqa: E402
 from gpusched.web import models as M  # noqa: E402
 
+# The book generators in tools/ use Python 3.12 f-string syntax; the gpusched package itself runs on 3.10+.
+DOCS_PYTHON = sys.version_info >= (3, 12)
+if DOCS_PYTHON:
+    import build_studybook as SB  # noqa: E402
+needs_docs_python = unittest.skipUnless(DOCS_PYTHON, "rebuilding the docs needs Python 3.12+")
 
+
+@needs_docs_python
 class TestStudyBook(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -96,6 +102,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@needs_docs_python
 class TestCompleteGuide(unittest.TestCase):
     """The merged guide: study book + dashboard tutorial + planner tutorial in one book."""
 

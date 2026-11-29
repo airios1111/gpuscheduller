@@ -1,0 +1,87 @@
+# The gpusched planning service on Kubernetes.
+#
+#   docker build -t <registry>/gpusched-planner:1.0.0 . && docker push <registry>/gpusched-planner:1.0.0
+#   kubectl create namespace gpusched
+#   kubectl -n gpusched create secret generic gpusched-planner --from-literal=token="$(openssl rand -hex 32)"
+#   kubectl apply -f deploy/kubernetes/planner-service.yaml
+#
+# Clients call http://gpusched-planner.gpusched.svc:8070 with "Authorization: Bearer <token>".
+# Terminate TLS at your ingress or service mesh if the service is reached from outside the cluster.
+# Plans are CPU-bound: each replica runs at most --workers plans at once (here 2), so give it
+# about one CPU per worker and scale replicas for throughput.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpusched-planner
+  namespace: gpusched
+  labels: {app: gpusched-planner}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: gpusched-planner}
+  template:
+    metadata:
+      labels: {app: gpusched-planner}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8070"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: planner
+          image: registry.example.com/gpusched-planner:1.0.0
+          args: ["--workers", "2", "--time-limit", "30", "--max-time-limit", "300",
+                 "--max-workloads", "5000", "--audit-log", "/var/log/gpusched/audit.jsonl"]
+          env:
+            - name: GPUSCHED_TOKEN
+              valueFrom:
+                secretKeyRef: {name: gpusched-planner, key: token}
+          ports:
+            - {name: http, containerPort: 8070}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 15
+          resources:
+            requests: {cpu: "2", memory: 1Gi}
+            limits: {cpu: "2", memory: 4Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: audit, mountPath: /var/log/gpusched}
+            - {name: tmp, mountPath: /tmp}  # /v1/export writes its files to a temporary directory
+      volumes:
+        # Replace with a PersistentVolumeClaim (or ship the file with your log collector) to keep
+        # the audit trail across restarts.
+        - name: audit
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpusched-planner
+  namespace: gpusched
+spec:
+  selector: {app: gpusched-planner}
+  ports:
+    - {name: http, port: 8070, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gpusched-planner
+  namespace: gpusched
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: gpusched-planner}
