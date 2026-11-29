@@ -50,7 +50,7 @@ def assess(plan: P.Plan, samples: int = 200, cv=None, seed: int = 0) -> dict:
     for _ in range(samples):
         jobs = []
         for j in base_jobs:
-            if j.duration >= P.SERVICE_HOURS / 2:  # services and down-node placeholders
+            if j.duration >= P.SERVICE_HOURS / 2 or "+peak" in j.id:  # services, peaks, down-node placeholders
                 jobs.append(j)
             else:
                 jobs.append(replace(j, duration=max(1e-4, j.duration / spec.duration_margin * _factor(rng, cv))))

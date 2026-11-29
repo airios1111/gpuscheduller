@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "cluster": {"nodes": 4, "gpus_per_node": 8, "gpu": "H100-80GB"},
+  "planning": {"horizon_h": 48},
+  "workloads": [
+    {"name": "chat", "kind": "inference", "params_b": 70, "precision": "fp8", "qps": 3, "output_tokens": 300,
+     "latency_slo_ms": 40, "qps_profile": [{"from_h": 9, "to_h": 18, "qps": 10}]},
+    {"name": "sft-8b", "kind": "training", "params_b": 8, "tokens_b": 2, "method": "full", "deadline_h": 30},
+    {"name": "evals", "kind": "batch", "gpus": 8, "hours": 2, "count": 3, "after": "sft-8b", "deadline_h": 40}
+  ]
+}

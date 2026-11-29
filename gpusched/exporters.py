@@ -275,6 +275,9 @@ def export_kueue(plan: Plan, outdir: str, namespace: str = "default", queue: str
         pod = {"restartPolicy": "Never" if not w.service else "Always", "containers": [container]}
         if s.pool:
             pod["nodeSelector"] = {POOL_LABEL: s.pool}
+        if w.service and s.bursts:
+            ann["gpusched.io/peak-schedule"] = json.dumps(
+                [{"start_h": a, "hours": h, "replicas": s.replicas + e} for a, h, e in s.bursts])
         if w.service:
             obj = {"apiVersion": "apps/v1", "kind": "Deployment",
                    "metadata": {"name": r["safe"], "namespace": namespace, "labels": labels, "annotations": ann},
@@ -297,6 +300,10 @@ def export_kueue(plan: Plan, outdir: str, namespace: str = "default", queue: str
              'cd "$(dirname "$0")"', f"NS={namespace}", "", "kubectl apply -f 00-kueue-setup.yaml"]
     if spec.down_nodes:
         lines.append(f"# Unavailable nodes (cordon them): {', '.join(spec.down_nodes)}")
+    for r in rows:
+        for a, h, e in r["shape"].bursts:
+            lines.append(f"# Peak: scale {r['safe']} to {r['shape'].replicas + e} replicas from {a:g} h to {a + h:g} h "
+                         f"after the plan starts (kubectl scale, a cron scaler or an autoscaler)")
     for r in rows:
         if _kept(r):
             lines.append(f"# Already running, not applied: {r['w'].name}")

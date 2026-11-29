@@ -277,3 +277,44 @@ class TestRankOrder(unittest.TestCase):
         self.assertEqual(res.jobs["b"].first_start, 2.0)
         _, report = audited_simulate(cfg, jobs, SchedulerConfig(placement="firstfit", order="rank", blocking="strict"))
         self.assertTrue(report.ok, report.violations)
+
+
+class TestServing(unittest.TestCase):
+    def test_latency_target_caps_batch(self):
+        base = {"name": "chat", "kind": "inference", "params_b": 70, "precision": "fp8", "qps": 4, "output_tokens": 300}
+        free = spec([base], nodes=4).workloads[0].shapes
+        slo = spec([dict(base, latency_slo_ms=30)], nodes=4).workloads[0].shapes
+        self.assertNotIn("ms/token", free[0].detail)
+        tp2 = next(s for s in slo if s.label == "tp2")
+        self.assertIn("ms/token", tp2.detail)
+        self.assertGreater(tp2.replicas, next(s for s in free if s.label == "tp2").replicas)  # smaller batch
+        self.assertIn("tp8", [s.label for s in slo])  # wider TP offered to meet the target
+        with self.assertRaises(P.SpecError):
+            spec([dict(base, latency_slo_ms=1)], nodes=4)
+
+    def test_peaks_need_room(self):
+        d = {"cluster": {"nodes": 2, "gpus_per_node": 8},
+             "planning": {"horizon_h": 24},
+             "workloads": [{"name": "chat", "kind": "inference", "params_b": 8, "qps": 1, "output_tokens": 200,
+                            "max_batch": 8, "qps_profile": [{"from_h": 4, "to_h": 8, "qps": 40}]},
+                           {"name": "sft", "kind": "training", "gpu_hours": 60, "deadline_h": 30}]}
+        s = P.parse_spec(d)
+        chat = s.workloads[0].shapes[0]
+        self.assertEqual(chat.bursts[0][:2], (4.0, 4.0))
+        extra = chat.bursts[0][2]
+        self.assertEqual(extra, 9)
+        plan = P.optimize(s)
+        self.assertTrue(plan.report.ok, plan.report.violations)
+        self.assertEqual(plan.best.per_workload["chat"]["peak_late_h"], 0.0)
+        self.assertEqual(plan.best.misses, 0)
+        # sft on 8 GPUs from t=0 (to 7.6 h) leaves 7 GPUs for the 9 peak replicas at 4 h
+        wide = P.Candidate((0, 3), plan.candidate.order, "firstfit", "strict")
+        self.assertGreater(P.evaluate(s, wide).per_workload["chat"]["peak_late_h"], 0)
+
+    def test_profile_repeats_daily(self):
+        s = spec([{"name": "c", "kind": "inference", "params_b": 8, "qps": 1, "max_batch": 8,
+                   "qps_profile": [{"from_h": 9, "to_h": 17, "qps": 20}]}],
+                 planning={"horizon_h": 60}, nodes=2)
+        self.assertEqual([b[:2] for b in s.workloads[0].shapes[0].bursts], [(9.0, 8.0), (33.0, 8.0), (57.0, 3.0)])
+        with self.assertRaises(P.SpecError):
+            spec([{"name": "c", "kind": "inference", "params_b": 8, "qps_profile": [{"from_h": 9, "to_h": 30, "qps": 1}]}])

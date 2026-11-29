@@ -67,7 +67,7 @@ TRAIN_METHODS = {
     "qlora": (0.7, 2 / 3),  # 4-bit frozen weights + adapters
 }
 OBJECTIVES = ("deadlines", "makespan", "jct", "cost")
-PLANNING_KEYS = {"duration_margin", "mfu", "duration_cv"}
+PLANNING_KEYS = {"duration_margin", "mfu", "duration_cv", "horizon_h"}
 SCHEMA_VERSION = 1  # the description format; gpusched/schema/workload-description.schema.json
 SERVICE_HOURS = 1e6  # duration given to services that run for the whole plan
 PLACEMENT_OPTIONS = ("binpack", "topology", "spread", "firstfit")
@@ -80,7 +80,7 @@ _KIND_KEYS = {
                  "parallel_fraction", "sharding", "activation_gb", "memory_gb",
                  "checkpoint_h"},  # checkpoint_h: when running, it may be checkpointed and resized
     "inference": {"params_b", "precision", "qps", "output_tokens", "replicas", "tp", "hours", "max_batch",
-                  "kv_cache_gb"},
+                  "kv_cache_gb", "latency_slo_ms", "qps_profile"},
     "batch": {"gpus", "hours", "count", "memory_gb"},
 }
 
@@ -101,6 +101,7 @@ class Shape:
     label: str = ""   # short tag shown with the shape, e.g. "tp2"
     detail: str = ""  # shown in the list of options, e.g. the scaling efficiency
     pool: str = ""    # node pool (GPU type) the shape runs on, in a mixed cluster
+    bursts: tuple = ()  # services: (start_h, hours, extra replicas) for traffic peaks
 
     @property
     def gpus(self) -> int:
@@ -117,7 +118,9 @@ class Shape:
     def describe(self) -> str:
         base = f"{self.pods} x {self.gpus_per_pod} GPUs" if self.pods > 1 else f"{self.gpus} GPU{'s' * (self.gpus > 1)}"
         text = f"{self.replicas} x ({base})" if self.replicas > 1 else base
-        return f"{text} {self.label}".strip() + (f" @{self.pool}" if self.pool else "")
+        peak = max((b[2] for b in self.bursts), default=0)
+        return (f"{text} {self.label}".strip() + (f" +{peak} at peak" if peak else "")
+                + (f" @{self.pool}" if self.pool else ""))
 
     def option(self) -> str:
         bits = [self.describe()] + ([self.detail] if self.detail else []) + ([f"{self.hours:,.1f} h"] if self.hours else [])
@@ -330,25 +333,80 @@ def _size_inference(d: dict, gpu: GpuType, cfg: ClusterConfig) -> tuple:
         tps.append(2 * min_tp)
     qps = _num(d, "qps")
     out_tokens = _num(d, "output_tokens", 256)
-    batch = _num(d, "max_batch", 32)
+    batch = _num(d, "max_batch", 32, integer=True)
+    slo = _num(d, "latency_slo_ms")
+    profile = _parse_profile(d, name)
+    if slo is not None and d.get("tp") is None:  # a tight latency target may need wider tensor parallelism
+        t = tps[-1] * 2
+        while t <= min(gpn, cfg.total_gpus):
+            tps.append(t)
+            t *= 2
     shapes = []
     for tp in tps:
         # Decode is memory-bandwidth bound: every step streams the weights once for the whole batch.
-        tok_s = batch * tp * gpu.hbm_tbs * 1e12 * 0.5 / (weights * 1e9)
+        bw = tp * gpu.hbm_tbs * 1e12 * 0.5  # bytes/s actually achieved
+        if slo is None:
+            tok_s = batch * bw / (weights * 1e9)
+            lat = ""
+        else:
+            # With a per-token latency target the step also reads each sequence's KV cache, so the
+            # target caps the batch: step = (weights + batch x KV per sequence) / bandwidth <= target.
+            kv_seq = kv / batch
+            b = min(batch, math.floor((slo / 1000 * bw / 1e9 - weights) / kv_seq))
+            if b < 1:
+                continue
+            step = (weights + b * kv_seq) * 1e9 / bw
+            tok_s = b / step
+            lat = f", batch {b} at {step * 1000:.0f} ms/token"
         if d.get("replicas") is not None:
             reps = _num(d, "replicas", integer=True)
         elif qps is not None:
             reps = max(1, math.ceil(qps * out_tokens / tok_s))
         else:
             reps = 1
+        bursts = tuple((st, h, extra) for st, h, q in profile
+                       for extra in [math.ceil(q * out_tokens / tok_s) - reps] if extra > 0)
         pods, gpp = _layout(tp, gpn)
-        shapes.append(Shape(pods, gpp, hours, reps, f"tp{tp}", f"~{tok_s:,.0f} tok/s per replica"))
+        shapes.append(Shape(pods, gpp, hours, reps, f"tp{tp}", f"~{tok_s:,.0f} tok/s per replica{lat}",
+                            bursts=bursts))
+    if not shapes:
+        floor_ms = weights * 1e9 / (tps[-1] * gpu.hbm_tbs * 1e12 * 0.5) * 1000
+        raise SpecError(f"{name}: no tensor-parallel size up to {tps[-1]} meets latency_slo_ms {slo:g} "
+                        f"(reading the weights alone takes {floor_ms:.0f} ms per token)")
     if qps is not None:
         notes.append(f"{qps:g} req/s x {out_tokens:g} tokens = {qps * out_tokens:,.0f} tok/s to serve")
+    if slo is not None:
+        notes.append(f"per-token latency <= {slo:g} ms caps the batch per replica")
+    if profile:
+        peak = max(q for _, _, q in profile)
+        notes.append(f"traffic peaks at {peak:g} req/s in {len(profile)} window(s) over the "
+                     f"{d.get('_horizon_h', 24):g} h horizon: extra replicas start at each peak")
     shapes.sort(key=lambda s: (s.total_gpus, s.gpus))
     if shapes[0].total_gpus > cfg.total_gpus:
         raise SpecError(f"{name}: needs {shapes[0].total_gpus} GPUs, the cluster has {cfg.total_gpus}")
     return [s for s in shapes if s.total_gpus <= cfg.total_gpus], notes
+
+
+def _parse_profile(d: dict, name: str) -> list:
+    """qps_profile: [{from_h, to_h, qps}] in hours of the day, repeated daily over the plan horizon.
+    Returns [(start_h, hours, qps)] within the horizon."""
+    prof = d.get("qps_profile")
+    if prof is None:
+        return []
+    if not isinstance(prof, list) or not all(isinstance(x, dict) and set(x) == {"from_h", "to_h", "qps"}
+                                             for x in prof):
+        raise SpecError(f"{name}: qps_profile must be a list of {{from_h, to_h, qps}}")
+    horizon = float(d.get("_horizon_h", 24))
+    out = []
+    for x in prof:
+        a, b, q = float(x["from_h"]), float(x["to_h"]), float(x["qps"])
+        if not 0 <= a < b <= 24 or q < 0:
+            raise SpecError(f"{name}: qps_profile windows need 0 <= from_h < to_h <= 24 and qps >= 0")
+        day = 0
+        while day * 24 + a < horizon:
+            out.append((day * 24 + a, min(b, horizon - day * 24) - a, q))
+            day += 1
+    return sorted(out)
 
 
 def _size_batch(d: dict, gpu: GpuType, cfg: ClusterConfig) -> tuple:
@@ -593,6 +651,7 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
             raise SpecError("planning.mfu must be a number in (0, 1] or {method: number} (full, lora, qlora, default)")
     margin = _num(planning, "duration_margin", 1.0)
     cv = _num(planning, "duration_cv", 0.2, strict=False)
+    horizon = _num(planning, "horizon_h", 24.0)
     if margin < 1:
         raise SpecError("planning.duration_margin must be >= 1 (plan for jobs running longer, not shorter)")
     from .model import Cluster
@@ -631,6 +690,8 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
                 m = mfu_default.get(d.get("method", "full"), mfu_default.get("default"))
             if m is not None:
                 d["mfu"] = m  # d is this function's own copy of the workload
+        if kind == "inference":
+            d["_horizon_h"] = horizon
         shapes, notes = _size(d, kind, gpu, cfg, pools)
         if margin != 1:
             shapes = [replace(x, hours=round(x.hours * margin, 4)) if x.hours else x for x in shapes]
@@ -735,6 +796,10 @@ def _job_id(w: Workload, r: int, s: Shape) -> str:
     return w.name if s.replicas == 1 else f"{w.name}#{r + 1}"
 
 
+def _peak_id(w: Workload, k: int, r: int) -> str:
+    return f"{w.name}+peak{k + 1}#{r + 1}"
+
+
 def build_jobs(spec: PlanSpec, cand: Candidate) -> list:
     """The simulator jobs for a candidate, in priority order (services first)."""
     seq = ([i for i, w in enumerate(spec.workloads) if w.service]
@@ -752,6 +817,10 @@ def build_jobs(spec: PlanSpec, cand: Candidate) -> list:
         for r in range(s.replicas):
             jobs.append(Job(_job_id(w, r, s), s.gpus_per_pod, s.pods, duration=s.hours or SERVICE_HOURS,
                             arrival=w.submit_h, team=w.team, after=after, pool=s.pool, nodes=nodes))
+        for k, (start, hrs, extra) in enumerate(s.bursts):  # peak replicas, ranked with the service
+            for r in range(extra):
+                jobs.append(Job(_peak_id(w, k, r), s.gpus_per_pod, s.pods, duration=hrs, arrival=start,
+                                team=w.team, pool=s.pool))
     # Unavailable nodes are held for the whole plan by a placeholder job pinned to each of them.
     down = [Job(f"_down_{n}", spec.node_gpus[n], 1, duration=SERVICE_HOURS, nodes=(n,)) for n in spec.down_nodes]
     return down + jobs
@@ -785,6 +854,15 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
         if w.service:
             if not starts or len(starts) < len(sts):
                 unfinished += 1
+            # Peak replicas must start when the peak does; every hour late counts as lateness.
+            late = 0.0
+            for k, (t0, hrs, extra) in enumerate(s.bursts):
+                for r in range(extra):
+                    b = states[_peak_id(w, k, r)]
+                    late += hrs if b.first_start is None else min(hrs, max(0.0, b.first_start - t0))
+            if s.bursts:
+                per[w.name]["peak_late_h"] = round(late, 4)
+                tardiness += w.priority * late
             continue
         if not done:
             unfinished += 1
@@ -916,6 +994,8 @@ class Plan:
                 "nodes": [f"n{n}" for n in p["nodes"]], "notes": w.notes,
                 "options": [o.option() for o in w.shapes],
                 "jobs": self._jobs_of(w, s),
+                "peaks": [{"start_h": a, "hours": h, "extra_replicas": e} for a, h, e in s.bursts],
+                "peak_late_h": p.get("peak_late_h"),
             })
         return {
             "cluster": ({"pools": [{"name": p.name, "nodes": p.cfg.nodes, "gpus_per_node": p.cfg.gpus_per_node,
@@ -1262,6 +1342,8 @@ def render(plan: Plan, width: int = 48) -> str:
         r = d["workloads"][i]
         if r["kind"] == "inference" and r["end_h"] is None:
             status = "serving" if r["start_h"] is not None else "NOT PLACED"
+            if r.get("peak_late_h"):
+                status += f", peaks {r['peak_late_h']:.1f} h short"
         elif r["end_h"] is None or math.isinf(r["end_h"]):
             status = "NOT SCHEDULED"
         elif r["deadline_met"] is None:
