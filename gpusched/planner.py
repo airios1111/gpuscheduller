@@ -67,6 +67,7 @@ TRAIN_METHODS = {
     "qlora": (0.7, 2 / 3),  # 4-bit frozen weights + adapters
 }
 OBJECTIVES = ("deadlines", "makespan", "jct", "cost")
+SCHEMA_VERSION = 1  # the description format; gpusched/schema/workload-description.schema.json
 SERVICE_HOURS = 1e6  # duration given to services that run for the whole plan
 PLACEMENT_OPTIONS = ("binpack", "topology", "spread", "firstfit")
 BLOCKING_OPTIONS = ("backfill", "skip", "strict")
@@ -504,9 +505,12 @@ def parse_spec(data: dict, objective: Optional[str] = None) -> PlanSpec:
     if not isinstance(data, dict):
         raise SpecError("the description must be a JSON object")
     unknown = {k for k in data if not k.startswith("_")} - {"cluster", "workloads", "objective", "quotas",
-                                                          "running", "planning"}
+                                                          "running", "planning", "schema_version"}
     if unknown:
         raise SpecError(f"unknown top-level keys: {', '.join(sorted(unknown))}")
+    if data.get("schema_version", SCHEMA_VERSION) != SCHEMA_VERSION:
+        raise SpecError(f"schema_version {data['schema_version']!r} is not supported (this planner reads "
+                        f"{SCHEMA_VERSION!r})")
     c = dict(data.get("cluster", {}))
     down = c.pop("unavailable_nodes", [])
     pools: list = []

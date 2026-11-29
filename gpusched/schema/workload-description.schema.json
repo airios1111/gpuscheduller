@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gpusched/schema/workload-description.schema.json",
+  "title": "gpusched workload description",
+  "description": "Input of the workload planner (python main.py --plan, POST /v1/plan). Version 1. Times are hours from the start of the plan. The planner also validates every value itself and rejects unknown keys; this schema is for editors, linters and API clients.",
+  "type": "object",
+  "required": ["cluster"],
+  "anyOf": [{"required": ["workloads"]}, {"required": ["running"]}],
+  "patternProperties": {"^_": {}},
+  "properties": {
+    "schema_version": {"const": 1},
+    "objective": {"enum": ["deadlines", "makespan", "jct", "cost"], "default": "deadlines"},
+    "quotas": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0},
+               "description": "team -> nominal GPU quota (Kueue-style, with borrowing)"},
+    "planning": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"duration_margin": {"type": "number", "minimum": 1, "default": 1,
+                                         "description": "every planned run time is multiplied by this"}}
+    },
+    "cluster": {
+      "oneOf": [
+        {"$ref": "#/$defs/nodes", "description": "a uniform cluster"},
+        {
+          "type": "object", "required": ["pools"], "additionalProperties": false,
+          "description": "a mixed cluster made of node pools",
+          "properties": {
+            "pools": {"type": "array", "minItems": 1, "items": {
+              "allOf": [{"$ref": "#/$defs/nodes"}],
+              "properties": {"name": {"type": "string"}},
+              "required": ["name", "nodes"]}},
+            "unavailable_nodes": {"$ref": "#/$defs/nodeNames"}
+          }
+        }
+      ]
+    },
+    "running": {
+      "type": "array", "description": "jobs already running when the plan starts",
+      "items": {
+        "type": "object", "required": ["name", "gpus", "remaining_h"], "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"}, "gpus": {"type": "integer", "minimum": 1},
+          "gpus_per_pod": {"type": "integer", "minimum": 1}, "remaining_h": {"type": "number", "exclusiveMinimum": 0},
+          "priority": {"type": "number", "exclusiveMinimum": 0}, "deadline_h": {"type": "number", "exclusiveMinimum": 0},
+          "team": {"type": "string"}, "pool": {"type": "string"}, "nodes": {"$ref": "#/$defs/nodeNames"}
+        }
+      }
+    },
+    "workloads": {"type": "array", "items": {"$ref": "#/$defs/workload"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "nodeNames": {"type": "array", "items": {"type": "string", "pattern": "^n[0-9]+$"}},
+    "gpu": {
+      "oneOf": [
+        {"enum": ["H100-80GB", "H200-141GB", "B200-192GB", "A100-80GB", "A100-40GB", "L40S-48GB", "RTX4090-24GB"]},
+        {"type": "object", "required": ["memory_gb", "tflops"],
+         "properties": {"name": {"type": "string"}, "memory_gb": {"type": "number"}, "tflops": {"type": "number"},
+                        "hbm_tbs": {"type": "number"}}}
+      ]
+    },
+    "nodes": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "nodes": {"type": "integer", "minimum": 1}, "gpus_per_node": {"type": "integer", "minimum": 1, "default": 8},
+        "gpu": {"$ref": "#/$defs/gpu"}, "topology": {"enum": ["nvswitch", "quads", "pairs", "pcie"]},
+        "nodes_per_rack": {"type": "integer", "minimum": 1}, "price_per_gpu_hour": {"type": "number", "minimum": 0},
+        "unavailable_nodes": {"$ref": "#/$defs/nodeNames"}
+      }
+    },
+    "common": {
+      "name": {"type": "string", "pattern": "^[^#]+$"},
+      "priority": {"type": "number", "exclusiveMinimum": 0, "default": 1},
+      "deadline_h": {"type": "number", "exclusiveMinimum": 0}, "submit_h": {"type": "number", "minimum": 0},
+      "team": {"type": "string"},
+      "after": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+      "pool": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+      "command": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+      "image": {"type": "string"}, "env": {"type": "object", "additionalProperties": {"type": "string"}}
+    },
+    "workload": {
+      "type": "object", "required": ["kind"],
+      "oneOf": [
+        {"properties": {"kind": {"const": "training"},
+                        "params_b": {"type": "number"}, "tokens_b": {"type": "number"},
+                        "method": {"enum": ["full", "lora", "qlora"]}, "mfu": {"type": "number"},
+                        "gpu_hours": {"type": "number"}, "parallel_fraction": {"type": "number", "maximum": 1},
+                        "gpus": {"type": "integer"}, "hours": {"type": "number"},
+                        "min_gpus": {"type": "integer"}, "max_gpus": {"type": "integer"},
+                        "sharding": {"enum": ["fsdp", "none"]}, "activation_gb": {"type": "number"},
+                        "memory_gb": {"type": "number"}}},
+        {"properties": {"kind": {"const": "inference"},
+                        "params_b": {"type": "number"}, "precision": {"enum": ["fp32", "bf16", "fp16", "fp8", "int8", "int4"]},
+                        "qps": {"type": "number"}, "output_tokens": {"type": "number"}, "replicas": {"type": "integer"},
+                        "tp": {"type": "integer"}, "hours": {"type": "number"}, "max_batch": {"type": "number"},
+                        "kv_cache_gb": {"type": "number"}}, "required": ["params_b"]},
+        {"properties": {"kind": {"const": "batch"},
+                        "gpus": {"type": "integer"}, "hours": {"type": "number"}, "count": {"type": "integer"},
+                        "memory_gb": {"type": "number"}}, "required": ["hours"]}
+      ]
+    }
+  }
+}
