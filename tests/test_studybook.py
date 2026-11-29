@@ -94,3 +94,24 @@ class TestStudyBook(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCompleteGuide(unittest.TestCase):
+    """The merged guide: study book + dashboard tutorial + planner tutorial in one book."""
+
+    def test_merged_guide(self):
+        import build_docs as BD
+        import build_handbook as HB
+
+        html = HB.build()
+        self.assertEqual(html.count('<div class="chnum">Chapter '), 22)  # every study-book chapter
+        for lesson in BD.LESSONS:  # every dashboard lesson, renumbered D0-D15
+            self.assertIn(f"LESSON D{lesson['id']} ·", html)
+        for n in range(9):  # every planner lesson, renumbered P0-P8
+            self.assertIn(f"Lesson P{n}:", html)
+        self.assertNotIn("language-latex", html)  # all formulas converted
+        self.assertNotIn("[figure:", html)  # every diagram found
+        for src in HB.FIGURES.values():
+            self.assertIn(src, html)
+            self.assertTrue(os.path.exists(os.path.join(ROOT, "docs", src)), src)
+        self.assertIn('id="appH"', html)  # appendices at the end

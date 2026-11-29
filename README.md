@@ -25,7 +25,7 @@ python main.py --web --backend dry-run     # real job processes, simulated GPU t
 python main.py --web --backend local       # this machine's NVIDIA GPUs
 python main.py                             # desktop app (tutorial, replay simulator, live control)
 python main.py --plan examples/workload.json   # describe workloads; get a sized, optimised, verified allocation
-python -m unittest discover tests          # 129 tests
+python -m unittest discover tests          # 130 tests
 ```
 
 ## The agent hierarchy
@@ -77,6 +77,7 @@ python main.py --help
 
 | Document | Contents |
 |---|---|
+| [docs/gpu-scheduler-guide.pdf](docs/gpu-scheduler-guide.pdf) | **The complete guide** (≈190 pages): the study book (Parts I–VI), the dashboard tutorial (Part VII, lessons D0–D15) and the workload-planner tutorial with its worked examples (Part VIII, lessons P0–P8) merged into one book, with one contents page and the appendices at the end ([HTML](docs/gpu-scheduler-guide.html); rebuild with `python tools/build_handbook.py`) |
 | [docs/study-book.pdf](docs/study-book.pdf) | **Study book** (≈120 pages): every concept and formula behind the lab — parallel computing, scheduling, the agent feedback loop, interconnects, power, reliability, economics, LLM training and serving — with worked examples, charts, exercises and a formula sheet ([HTML](docs/study-book.html)) |
 | [docs/storyboard.pdf](docs/storyboard.pdf) | **Evolution Storyboard**: the project's 4 milestones and all 15 dashboard builds as illustrated cards, with the agent hierarchy and feedback loop ([HTML](docs/storyboard.html)) |
 | [docs/dashboard-tutorial.md](docs/dashboard-tutorial.md) | **Hands-on tutorial**: 16 lessons (≈3 h) with steps, the exact results to expect, screenshots and self-checks ([PDF](docs/dashboard-tutorial.pdf)) |
@@ -129,6 +130,7 @@ gpusched/
 examples/job_template.py   template for your own scheduler-aware training script
 tools/build_docs.py        regenerates the storyboard and tutorial (HTML, PDF, Markdown)
 tools/build_studybook.py   regenerates the study book (HTML, PDF)
+tools/build_handbook.py    merges the study book, dashboard tutorial and planner tutorial into one guide
 tools/gpu_cli.py           GPU command refresher (source of docs/gpu-cli-refresher.md and Appendix E)
 tests/                     replay simulator, live system, real backend, web dashboard, tutorial numbers
 docs/                      documentation, diagrams (SVG + Mermaid), screenshots
