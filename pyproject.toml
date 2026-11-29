@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpusched"
+dynamic = ["version"]
+description = "GPU cluster scheduling: simulator, live controller, workload planner and planning service"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+gpuplan = "gpusched.planner:main"
+gpuplan-serve = "gpusched.plan_service:main"
+gpuplan-replan = "gpusched.replan:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "gpusched.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["gpusched*"]
+
+[tool.setuptools.package-data]
+gpusched = ["schema/*.json", "web/static/*"]
