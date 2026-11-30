@@ -28,3 +28,4 @@ include = ["gpusched*"]
 
 [tool.setuptools.package-data]
 gpusched = ["schema/*.json", "web/static/*"]
+"gpusched.native" = ["*.h", "*.cpp", "*.cu"]

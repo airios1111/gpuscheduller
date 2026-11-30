@@ -17,6 +17,18 @@ jobs:
           pip install ruff
           ruff check --select F,E9 --target-version py310 --line-length 120 gpusched tests main.py             tools/build_handbook.py tools/gpu_cli.py tools/make_colab.py tools/studybook_*.py
       - run: python -m unittest discover tests
+        env:
+          GPUSCHED_REQUIRE_NATIVE: "1"  # the compiled-code tests must run, not skip
+  cuda:  # compile everything with nvcc (no GPU here), and run it on the emulator
+    runs-on: ubuntu-latest
+    container: nvidia/cuda:12.4.1-devel-ubuntu22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C cuda all ARCH=sm_75
+      - run: make -C cuda emu-check
+      - run: >-
+          nvcc -O3 -std=c++17 -shared -fmad=false -arch=sm_75 -Xcompiler -fPIC
+          gpusched/native/plansim_cuda.cu -o plansim.so
   package:
     runs-on: ubuntu-latest
     needs: test
@@ -27,4 +39,9 @@ jobs:
           python-version: "3.12"
       - run: pip install build && python -m build
       - run: pip install dist/*.whl && gpuplan examples/workload.json --budget 20
+      - name: The compiled engine builds from the wheel
+        run: |
+          cd /tmp
+          python -m gpusched.native build
+          gpuplan "$GITHUB_WORKSPACE/examples/workload.json" --budget 20 --engine native
       - run: docker build -t gpusched-planner .

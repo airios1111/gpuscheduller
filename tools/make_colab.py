@@ -32,7 +32,8 @@ It needs no GPU on your own computer.
 | 2 | Compile and run the vector-add program from Appendix F |
 | 3 | Experiments: block sizes, a wrong architecture, timing CPU vs GPU |
 | 4 | GPU commands from Appendix E |
-| 5 | Run this project's node daemon and demo job on the real GPU |"""),
+| 5 | Run this project's node daemon and demo job on the real GPU |
+| 6 | Run the CUDA kernel suite, the CUDA job and the CUDA planner engine (`docs/cuda.md`) |"""),
     ("md", "## 1. Check the GPU, the driver and nvcc\n\nThe `nvidia-smi` header shows the driver version and the newest CUDA it supports; "
            "`nvcc --version` shows the installed toolkit (Appendix F, *Three CUDA versions*)."),
     ("code", "!nvidia-smi\n!nvcc --version\n!nvidia-smi --query-gpu=name,compute_cap,memory.total --format=csv"),
@@ -142,10 +143,36 @@ print("resumed at:", call("/poll")["jobs"]["demo1/0"])
 call("/forget", {"job_id": "demo1"})
 daemon.terminate()
 print("daemon stopped")'''),
+    ("md", """## 6. The project's own CUDA code
+
+This code was developed without a GPU: this is where it runs on one. Every line should say **PASS** (kernels),
+**identical to Python** (planner engines) and the same checksum twice (the job). See `docs/cuda.md`."""),
+    ("code", "# the kernel suite: vector add, matmul against cuBLAS, reduction, transpose, softmax, histogram, streams\n"
+             "!cd cuda && make -j4 all && make check"),
+    ("code", "# races and out-of-bounds accesses that a CPU cannot find\n"
+             "!cd cuda && for t in memcheck racecheck; do compute-sanitizer --tool $t ./build/matmul 128; "
+             "compute-sanitizer --tool $t ./build/softmax 8 700; compute-sanitizer --tool $t ./build/reduce 100000; done"),
+    ("code", "# the planner's simulator on the CPU and on the GPU\n"
+             "!python -m gpusched.native build && python -m gpusched.native build --cuda\n"
+             "!python -m gpusched.native bench examples/workload.json -n 20000\n"
+             "!python -m gpusched.planner examples/workload.json --engine cuda --budget 100 --exact-limit 0"),
+    ("code", '''# the CUDA job: 100,000 steps in one go, then with a stop and a resume; the checksums must be equal
+import os, pathlib, subprocess, tempfile, time
+def gpujob(d, stop_after=None):
+    p = subprocess.Popen(["cuda/build/gpujob", "--steps", "100000"], env=dict(os.environ, GPUSCHED_JOB_DIR=d),
+                         stdout=subprocess.PIPE, text=True)
+    if stop_after:
+        time.sleep(stop_after)
+        pathlib.Path(d, "control").write_text("stop")
+    print(p.communicate()[0].strip(), "| exit code", p.returncode)
+gpujob(tempfile.mkdtemp())
+d = tempfile.mkdtemp()
+gpujob(d, stop_after=1.5)      # exit code 3: stopped, checkpoint saved
+gpujob(d)                      # resumes and finishes'''),
     ("md", """## What to report back
 
-If anything in part 5 fails or a GPU reading shows `None`, copy the cell output: it is the first test of the project's
-`nvidia-smi` parsing on real NVIDIA hardware. You can also run the test suite here: `!python -m unittest discover tests`."""),
+If anything in part 5 or 6 fails or a GPU reading shows `None`, copy the cell output: it is the first test of the project's
+`nvidia-smi` parsing and of its CUDA code on real NVIDIA hardware. You can also run the test suite here: `!python -m unittest discover tests`."""),
 ]
 
 

@@ -22,7 +22,7 @@ class LocalNode:
     """Runs pods as child processes pinned to GPUs with CUDA_VISIBLE_DEVICES."""
 
     def __init__(self, name: str = "local", smi=None, dry_run_gpus: int = 0, workdir: str = "runs",
-                 allow_commands: bool = False, grace: float = 15.0):
+                 allow_commands: bool = False, grace: float = 15.0, demo_binary: str = ""):
         if smi is None:
             smi = FakeSMI(dry_run_gpus) if dry_run_gpus else NvidiaSMI()
         self.name = name
@@ -30,6 +30,9 @@ class LocalNode:
         self.workdir = os.path.abspath(workdir)
         self.allow_commands = allow_commands
         self.grace = grace
+        self.demo_binary = os.path.abspath(demo_binary) if demo_binary else ""
+        if self.demo_binary and not os.path.isfile(self.demo_binary):
+            raise ValueError(f"no such program: {self.demo_binary}")
         self.procs: dict[str, dict] = {}  # "job/pod" -> {proc, gpus, dir, deadline, log}
 
     # --- inventory ----------------------------------------------------------
@@ -62,6 +65,8 @@ class LocalNode:
         if command:
             args = command if os.name == "nt" else shlex.split(command)
             cwd = d
+        elif self.demo_binary:  # a compiled demo job, e.g. cuda/job/gpujob.cu
+            args, cwd = [self.demo_binary], d
         else:
             args = [sys.executable, "-m", "gpusched.real.demo_job"]
             cwd = ROOT
@@ -75,8 +80,17 @@ class LocalNode:
         return f"{key} started (pid {proc.pid}) on GPUs {gpus}"
 
     def _control(self, key: str, cmd: str) -> None:
-        with open(os.path.join(self.procs[key]["dir"], "control"), "w", encoding="utf-8") as f:
+        # Written whole or not at all: a job that read a half-written file would delete it and lose the command.
+        path = os.path.join(self.procs[key]["dir"], "control")
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
             f.write(cmd)
+        for attempt in range(50):
+            try:
+                return os.replace(path + ".tmp", path)
+            except PermissionError:  # Windows: the job has the old one open right now
+                if attempt == 49:
+                    raise
+                time.sleep(0.01)
 
     def checkpoint(self, job_id: str) -> int:
         n = 0
@@ -107,6 +121,10 @@ class LocalNode:
             p = self.procs.pop(key)
             if p["proc"].poll() is None:
                 p["proc"].kill()
+            try:
+                p["proc"].wait(timeout=5)  # so its files are free again and no zombie is left
+            except subprocess.TimeoutExpired:
+                pass
             p["log"].close()
             if isinstance(self.smi, FakeSMI):
                 self.smi.busy.difference_update(p["gpus"])

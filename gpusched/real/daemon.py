@@ -88,11 +88,13 @@ def main(argv=None) -> None:
     p.add_argument("--workdir", default="runs")
     p.add_argument("--dry-run", type=int, default=0, metavar="GPUS", help="simulate this many GPUs (no NVIDIA needed)")
     p.add_argument("--allow-commands", action="store_true", help="allow jobs with custom commands")
+    p.add_argument("--demo-binary", default="", metavar="PATH",
+                   help="run this program as the demo job instead of the Python one (see cuda/job)")
     a = p.parse_args(argv)
     import socket
 
     node = LocalNode(a.name or socket.gethostname(), dry_run_gpus=a.dry_run, workdir=a.workdir,
-                     allow_commands=a.allow_commands)
+                     allow_commands=a.allow_commands, demo_binary=a.demo_binary)
     srv = make_server(node, a.token, a.host, a.port)
     info = node.info()
     print(f"gpusched node daemon '{info['name']}' on http://{a.host}:{a.port} — {len(info['gpus'])} GPU(s)"

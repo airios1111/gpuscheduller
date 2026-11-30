@@ -1111,19 +1111,24 @@ def decision_space(spec: PlanSpec) -> int:
             * len(PLACEMENT_OPTIONS) * len(BLOCKING_OPTIONS))
 
 
-def _exhaustive(spec: PlanSpec, ev) -> tuple:
+def _exhaustive(spec: PlanSpec, ev, ahead=None) -> tuple:
     import itertools
 
     idx = [i for i, w in enumerate(spec.workloads) if w.movable]
     best_c, best_o = None, None
-    for shapes in itertools.product(*(range(len(w.shapes)) for w in spec.workloads)):
-        for order in itertools.permutations(idx):
-            for pl in PLACEMENT_OPTIONS:
-                for bl in BLOCKING_OPTIONS:
-                    c = Candidate(shapes, order, pl, bl)
-                    o = ev(c)
-                    if best_o is None or o.score < best_o.score - 1e-9:
-                        best_c, best_o = c, o
+    every = (Candidate(shapes, order, pl, bl)
+             for shapes in itertools.product(*(range(len(w.shapes)) for w in spec.workloads))
+             for order in itertools.permutations(idx) for pl in PLACEMENT_OPTIONS for bl in BLOCKING_OPTIONS)
+    while True:
+        batch = list(itertools.islice(every, 1024 if ahead else 1))
+        if not batch:
+            break
+        if ahead:
+            ahead(batch)
+        for c in batch:
+            o = ev(c)
+            if best_o is None or o.score < best_o.score - 1e-9:
+                best_c, best_o = c, o
     return best_c, best_o
 
 
@@ -1176,7 +1181,8 @@ def _seed_candidates(spec: PlanSpec, prioritised: bool) -> list:
 
 def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True,
              exact_limit: int = EXACT_LIMIT, time_limit: Optional[float] = None,
-             extra_seeds: Optional[list] = None, default_seeds: bool = True, workers: int = 1) -> Plan:
+             extra_seeds: Optional[list] = None, default_seeds: bool = True, workers: int = 1,
+             engine: str = "python", chains: Optional[int] = None) -> Plan:
     """Search allocations for `spec` and return the best plan found (deterministic for a seed).
 
     Seeds (shape rule x priority order x scheduler setting) give a starting set; an iterated local
@@ -1189,8 +1195,17 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
     limit the result depends on machine speed; without one it is fully deterministic.
 
     `workers` > 1 runs that many independent searches in parallel processes (gpusched.parallel) and
-    keeps the best; `default_seeds=False` starts only from the naive plan and `extra_seeds`."""
-    if workers > 1:
+    keeps the best; `default_seeds=False` starts only from the naive plan and `extra_seeds`.
+
+    `engine` runs the simulations: `python`, `native` (compiled, the same plan sooner), `cuda` or `auto`
+    (gpusched.native). With `chains` > 0 (default for cuda) the local search becomes that many
+    searches in lock-step, each taking `budget` steps, simulated as one batch per step."""
+    eng = None
+    if engine != "python":
+        from . import native
+
+        eng = native.open_engine(spec, engine)
+    if workers > 1 and eng is None:  # compiled engines already use every core
         from .parallel import optimize_parallel
 
         return optimize_parallel(spec, workers, budget=budget, seed=seed, verify=verify, exact_limit=exact_limit,
@@ -1203,12 +1218,18 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
     W = spec.workloads
     cache: dict = {}
     trace: list = []
+    chains = (native.DEFAULT_CHAINS[eng.kind] if chains is None else chains) if eng else 0
 
     def ev(c: Candidate) -> Outcome:
         k = c.key()
         if k not in cache:
-            cache[k] = evaluate(spec, c)
+            cache[k] = eng.evaluate([c])[0] if eng else evaluate(spec, c)
         return cache[k]
+
+    def ahead(cands: list) -> None:  # simulate a batch at once, for ev to find in the cache
+        new = {c.key(): c for c in cands if c.key() not in cache} if eng else {}
+        if new:
+            cache.update(zip(new, eng.evaluate(list(new.values()))))
 
     n_shapes = tuple(0 for _ in W)
     naive = Candidate(n_shapes, _orders(spec, n_shapes)["as written"], "firstfit", "strict")
@@ -1217,9 +1238,12 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
     best_c, best_o, best_name = naive, baseline, "naive baseline"  # so a plan is never worse than the baseline
     seeds = [(baseline.score, naive)]
     named = [(f"given seed {k + 1}", c) for k, c in enumerate(extra_seeds or [])]
-    for name, c in named + (_seed_candidates(spec, prioritised=deadline is not None) if default_seeds else []):
+    named += _seed_candidates(spec, prioritised=deadline is not None) if default_seeds else []
+    for at, (name, c) in enumerate(named):
         if out_of_time(0.4) and len(seeds) > 1:
             break
+        if at % 32 == 0:
+            ahead([x for _, x in named[at:at + 32]])
         o = ev(c)
         seeds.append((o.score, c))
         if o.score < best_o.score - 1e-9:
@@ -1234,10 +1258,17 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
 
     exact = decision_space(spec) <= exact_limit and deadline is None
     if exact:  # small enough: try every allocation, so the result is optimal within the model
-        c, o = _exhaustive(spec, ev)
+        c, o = _exhaustive(spec, ev, ahead if eng else None)
         if o.score < best_o.score - 1e-9:
             best_c, best_o = c, o
         best_name = "exhaustive search (optimal)"
+        budget = 0
+    evaluated = 0
+    if chains > 0 and budget > 0:
+        c, o, evaluated = native.search_chains(spec, eng, seeds, (best_c, best_o), chains, budget, seed, out_of_time)
+        if o.score < best_o.score - 1e-9:
+            best_c, best_o = c, o
+            trace.append((len(cache) + evaluated, o.score))
         budget = 0
     rng = random.Random(seed)
     elastic = [i for i, w in enumerate(W) if w.elastic]
@@ -1279,7 +1310,13 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         elif stall >= patience:
             cur_c, cur_o, stall = best_c, best_o, 0
 
-    return finish(spec, best_c, best_o, baseline, best_name, len(cache), t0, trace, exact, verify)
+    if eng:  # compiled outcomes carry only times: recompute the two that are kept, in Python
+        fast = best_o.score
+        best_o, baseline = evaluate(spec, best_c), evaluate(spec, naive)
+        if abs(best_o.score - fast) > 1e-9 * max(1.0, abs(fast)):
+            raise RuntimeError(f"the {eng.kind} engine disagrees with the simulator "
+                               f"({fast!r} against {best_o.score!r}): please report this")
+    return finish(spec, best_c, best_o, baseline, best_name, len(cache) + evaluated, t0, trace, exact, verify)
 
 
 def finish(spec: PlanSpec, best_c: Candidate, best_o: Outcome, baseline: Outcome, name: str, evaluations: int,
@@ -1297,7 +1334,8 @@ def finish(spec: PlanSpec, best_c: Candidate, best_o: Outcome, baseline: Outcome
     return Plan(spec, best_c, best_o, baseline, name, evaluations, time.perf_counter() - t0, report, trace, exact)
 
 
-def right_size(spec: PlanSpec, budget: int = 150, seed: int = 0, max_nodes: Optional[int] = None) -> tuple:
+def right_size(spec: PlanSpec, budget: int = 150, seed: int = 0, max_nodes: Optional[int] = None,
+               engine: str = "python") -> tuple:
     """Find the smallest node count on which every workload finishes and meets its deadline.
 
     Returns (nodes, plan), or (None, plan at max_nodes) if no size up to max_nodes works."""
@@ -1310,9 +1348,9 @@ def right_size(spec: PlanSpec, budget: int = 150, seed: int = 0, max_nodes: Opti
             sized = _resize(spec, cfg)
         except SpecError:
             continue
-        plan = optimize(sized, budget, seed, verify=False)
+        plan = optimize(sized, budget, seed, verify=False, engine=engine)
         if plan.best.unfinished == 0 and plan.best.misses == 0:
-            return n, optimize(sized, budget, seed)
+            return n, optimize(sized, budget, seed, engine=engine)
     return None, plan
 
 
@@ -1433,6 +1471,10 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
     p.add_argument("--emit-jobs", metavar="OUT", help="write the planned jobs for `main.py --cli --jobs`")
     p.add_argument("--workers", type=int, default=1,
                    help="independent searches in parallel processes (default 1); 0 = one per CPU")
+    p.add_argument("--engine", choices=("python", "native", "cuda", "auto"), default="python",
+                   help="what simulates candidate plans: native and cuda are compiled (python -m gpusched.native build)")
+    p.add_argument("--chains", type=int, metavar="K",
+                   help="run K local searches in lock-step, one batch per step (default: 256 with cuda, else off)")
     p.add_argument("--split", choices=("pool",),
                    help="plan each GPU pool on its own (in parallel), then merge and polish: for large clusters")
     p.add_argument("--risk", type=int, metavar="N",
@@ -1457,8 +1499,20 @@ def run(spec_path: str, args) -> int:
     except (OSError, SpecError, json.JSONDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    engine = getattr(args, "engine", "python")
+    if engine != "python" and getattr(args, "split", None):
+        print("error: --split does not support --engine", file=sys.stderr)
+        return 2
+    if engine in ("native", "cuda"):
+        from . import native
+
+        try:
+            native.open_engine(spec, engine)
+        except (native.Unsupported, native.EngineError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     if args.right_size:
-        nodes, plan = right_size(spec, max(50, args.budget // 2), args.seed)
+        nodes, plan = right_size(spec, max(50, args.budget // 2), args.seed, engine=engine)
         if nodes is None:
             print(f"No cluster up to {spec.cluster.nodes * 4} nodes meets every deadline; best effort below.\n")
         else:
@@ -1474,7 +1528,8 @@ def run(spec_path: str, args) -> int:
             plan = optimize_split(spec, args.budget, args.seed, time_limit=args.time_limit, workers=args.workers)
         else:
             plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit, time_limit=args.time_limit,
-                            workers=args.workers if args.workers != 0 else (os.cpu_count() or 1))
+                            workers=args.workers if args.workers != 0 else (os.cpu_count() or 1),
+                            engine=engine, chains=getattr(args, "chains", None))
     print(render(plan))
     if getattr(args, "risk", None):
         from . import risk
