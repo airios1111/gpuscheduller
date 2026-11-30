@@ -70,7 +70,7 @@ Same workload with **best-fit (bin-pack)**, which matches `MostAllocated` with a
 - Makespan drops to **100** and average wait to **0**.
 
 **Lesson:** pack for training, and spread only when you want failure isolation, such as inference
-replicas. *Compare all placement policies* ranks bin-pack, first-fit, spread and topology-aware
+replicas. *Compare all placement policies* ranks bin-pack, first-fit, spread, FGD and topology-aware
 side by side.
 
 ## Lesson 3: Gang scheduling and deadlock

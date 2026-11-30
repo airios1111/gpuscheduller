@@ -58,6 +58,8 @@ p { margin: 6px 0 8px; }
 .sq { white-space: nowrap; } .sq > span { border-top: 1px solid #0f172a; padding: 0 2px; }
 .ux { border: 1px solid #e0e7ff; border-top: none; border-radius: 0 0 8px 8px; margin: -12px 0 14px; padding: 8px 14px 6px; background: #fcfcff; font-size: 12.1px; }
 .ux .t { font-size: 11px; font-weight: 700; color: #4f46e5; text-transform: uppercase; letter-spacing: .5px; }
+.sx { border: 1px solid #bbf7d0; border-radius: 8px; margin: 8px 0 18px; padding: 8px 14px 6px; background: #f7fef9; font-size: 12.1px; }
+.sx .t { font-size: 11px; font-weight: 700; color: #15803d; text-transform: uppercase; letter-spacing: .5px; } .sx h5 { margin: 8px 0 3px; font-size: 11.5px; color: #166534; break-after: avoid; } .sx p { margin: 2px 0 6px; }
 .ux h5 { margin: 8px 0 3px; font-size: 11.5px; color: #3730a3; break-after: avoid; } .ux p { margin: 2px 0 6px; } .ux ul { margin: 2px 0 6px; padding-left: 18px; }
 .ux table { font-size: 11.5px; margin: 3px 0 6px; } .ux td.sym { white-space: nowrap; font-family: "Cambria Math", Cambria, serif; font-size: 13px; }
 .ux td.unit { color: #475569; } .ux th { background: #eef2ff; }

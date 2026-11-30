@@ -51,6 +51,11 @@ python -m gpusched.planner_bench                                 # vs production
      or swap workloads in the order, switch the placement policy or blocking mode. When the
      search stalls it restarts from a perturbed elite seed or the best plan, and the last 30% of
      the budget only refines the best plan. The search is deterministic for a given `--seed`.
+   - **Published searches.** `--algorithm lahc|dlas|ig|atc|portfolio` replaces the local search by one from the
+     literature. With `--budget 3000` the portfolio gave 6.5% less lateness than the planner's own search on 60
+     unseen instances; at the default 300 none is better. See [research-algorithms.md](research-algorithms.md).
+   - **Lower bounds.** `--bounds` prints how much better *any* plan could be.
+   - **Compiled engines.** `--engine native` returns the same plan sooner: see [cuda.md](cuda.md).
 4. **Verification.** The winning allocation is re-run through `gpusched.verify.audited_simulate`.
    Every placement decision is checked against its policy, and the run is replayed against all
    the rules in [verification.md](verification.md).

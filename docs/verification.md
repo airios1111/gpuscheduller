@@ -44,7 +44,7 @@ A `Report` has `ok`, `checks` (how many checks ran), `violations` (strings like
 | `quota` | without borrowing, a team never holds more GPUs than its quota | simulator |
 | `work-conserving` | after a scheduling pass, the job the policy must consider next does not fit in the free GPUs (the head job for FIFO, every waiting job for greedy) | simulator |
 | `order` | strict FIFO: no job starts while an earlier-arriving job is still waiting | simulator |
-| `policy` | each placement is the one its policy prescribes for the GPUs free at that moment: lowest node (first-fit), tightest node (best-fit), emptiest node (spread), single NVLink domain and single rack when possible (topology-aware) | simulator |
+| `policy` | each placement is the one its policy prescribes for the GPUs free at that moment: lowest node (first-fit), tightest node (best-fit), emptiest node (spread), least growth of fragmentation (FGD), single NVLink domain and single rack when possible (topology-aware) | simulator |
 | `health` | no job runs on a failed GPU | live |
 | `schedulable` | no job is started on a cordoned, powered-off, booting, upgrading or link-down node | live |
 | `node-state` | powered-off and upgrading nodes hold no jobs; a link-down node holds no multi-node job | live |

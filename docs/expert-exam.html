@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Expert problem set</title><style>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Expert problem set, with solutions</title><style>
 @page { size: A4; margin: 15mm 14mm 15mm; }
 * { box-sizing: border-box; }
 body { font: 12.6px/1.55 "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; }
@@ -27,6 +27,8 @@ p { margin: 6px 0 8px; }
 .sq { white-space: nowrap; } .sq > span { border-top: 1px solid #0f172a; padding: 0 2px; }
 .ux { border: 1px solid #e0e7ff; border-top: none; border-radius: 0 0 8px 8px; margin: -12px 0 14px; padding: 8px 14px 6px; background: #fcfcff; font-size: 12.1px; }
 .ux .t { font-size: 11px; font-weight: 700; color: #4f46e5; text-transform: uppercase; letter-spacing: .5px; }
+.sx { border: 1px solid #bbf7d0; border-radius: 8px; margin: 8px 0 18px; padding: 8px 14px 6px; background: #f7fef9; font-size: 12.1px; }
+.sx .t { font-size: 11px; font-weight: 700; color: #15803d; text-transform: uppercase; letter-spacing: .5px; } .sx h5 { margin: 8px 0 3px; font-size: 11.5px; color: #166534; break-after: avoid; } .sx p { margin: 2px 0 6px; }
 .ux h5 { margin: 8px 0 3px; font-size: 11.5px; color: #3730a3; break-after: avoid; } .ux p { margin: 2px 0 6px; } .ux ul { margin: 2px 0 6px; padding-left: 18px; }
 .ux table { font-size: 11.5px; margin: 3px 0 6px; } .ux td.sym { white-space: nowrap; font-family: "Cambria Math", Cambria, serif; font-size: 13px; }
 .ux td.unit { color: #475569; } .ux th { background: #eef2ff; }
@@ -56,7 +58,8 @@ pre { background: #0f172a; color: #e2e8f0; padding: 9px 13px; border-radius: 8px
 </style></head><body><div class="wrap"><section class="brk" id="appG"><div class="chnum">GPU Scheduler Lab</div><h2 class="ch">Expert problem set</h2>
 <p>Twelve problems for someone who claims expertise in GPU cluster scheduling and large-scale ML systems. Each needs
 several ideas from this book combined with judgement; most have a trap that a formula-only answer falls into. Allow
-three hours, closed book except a calculator. 10 points each; 85 of 120 is expert level, 60 is solid. Worked solutions are in Appendix H of the study book; every number there is computed, and the EASY and MIG answers are checked against the lab's simulator
+three hours, closed book except a calculator. 10 points each; 85 of 120 is expert level, 60 is solid. Worked solutions with
+explanations follow the problems, on their own pages: to sit the exam, print only the problems; every number there is computed, and the EASY and MIG answers are checked against the lab's simulator
 and MIG packer.</p>
 <table><tr><th>#</th><th>Problem</th><th>Area</th><th>Points</th></tr><tr><td>1</td><td>Sizing the interactive headroom</td><td>Queueing theory</td><td>10</td></tr><tr><td>2</td><td>What EASY backfilling really guarantees</td><td>Batch scheduling</td><td>10</td></tr><tr><td>3</td><td>Dominant Resource Fairness with GPUs and CPUs</td><td>Fair sharing</td><td>10</td></tr><tr><td>4</td><td>Checkpointing a 16,384-GPU training run</td><td>Reliability</td><td>10</td></tr><tr><td>5</td><td>Hierarchical all-reduce</td><td>Interconnects</td><td>10</td></tr><tr><td>6</td><td>Why long-context decoding never becomes compute-bound</td><td>LLM serving</td><td>10</td></tr><tr><td>7</td><td>Fitting a 13B model on 80 GB GPUs</td><td>LLM training memory</td><td>10</td></tr><tr><td>8</td><td>Pipeline bubbles</td><td>Parallel training</td><td>10</td></tr><tr><td>9</td><td>Speculative decoding</td><td>LLM serving</td><td>10</td></tr><tr><td>10</td><td>Spending a power budget</td><td>Power and facilities</td><td>10</td></tr><tr><td>11</td><td>Beating first-fit decreasing at MIG packing</td><td>GPU partitioning</td><td>10</td></tr><tr><td>12</td><td>Least-attained service vs FCFS with heavy tails</td><td>Queue policies</td><td>10</td></tr></table><h3>G.1. Sizing the interactive headroom <span style='font-weight:400;color:#64748b'>(Queueing theory, 10 points)</span></h3>
 Interactive jobs arrive as a Poisson stream at 60 per hour. Each needs one GPU for an exponentially distributed
@@ -148,4 +151,177 @@ Model the cluster as one M/G/1 server at load ρ = 0.8. 90 % of jobs need 1 minu
 <ol type="a"><li>(3) Give the mean response time of short jobs, long jobs and all jobs under FCFS.</li>
 <li>(4) Under preemptive least-attained-service (LAS, the idea behind Tiresias), a job of size x has mean
 response time T(x) = λ·E[min(S,x)²] / (2(1 − ρₓ)²) + x/(1 − ρₓ), with ρₓ = λ·E[min(S,x)]. Compute the same three numbers.</li>
-<li>(3) Interpret the result. What does Tiresias add to plain LAS, and why does it need no runtime estimates?</li></ol></section></div></body></html>
+<li>(3) Interpret the result. What does Tiresias add to plain LAS, and why does it need no runtime estimates?</li></ol></section><section class="brk" id="appH"><div class="chnum">GPU Scheduler Lab</div><h2 class="ch">Solutions to the expert problems</h2><p>Each solution is followed by an explanation: the idea in plain words, how to work it out step by step, the trap, and a quick check of the answer.</p><h3>H.1. Sizing the interactive headroom</h3><p><b>(a)</b> a = λ·s = (60/3600)·90 = <b>1.5 Erlang</b>; stability needs c &gt; a, so <b>c ≥ 2</b>.</p>
+<p><b>(b)</b> Erlang C gives P(wait &gt; 0) = C(c, a); for M/M/c, P(W &gt; t) = C·e<sup>−(cμ−λ)t</sup>, so the p95 is
+ln(C/0.05)/(cμ − λ) when C &gt; 5 %, else 0.</p>
+<table><tr><th>c</th><th>P(wait)</th><th>P(W &gt; 30 s)</th><th>p95 wait</th><th>mean wait</th><th>mean wait, lognormal</th></tr><tr><td>2</td><td>64.3 %</td><td>54.4 %</td><td>459.7 s</td><td>115.71 s</td><td>94.44 s</td></tr><tr><td>3</td><td>23.7 %</td><td>14.4 %</td><td>93.3 s</td><td>14.21 s</td><td>11.60 s</td></tr><tr><td>4</td><td>7.5 %</td><td>3.2 %</td><td>14.4 s</td><td>2.69 s</td><td>2.19 s</td></tr><tr><td>5</td><td>2.0 %</td><td>0.6 %</td><td>0.0 s</td><td>0.52 s</td><td>0.42 s</td></tr></table>
+<p>The smallest c with p95 ≤ 30 s is <b>c = 4</b> (p95 14.4 s). c = 3 looks plausible from the mean
+(14.2 s) but its p95 is 93.3 s: sizing by the mean is the classic mistake.</p>
+<p><b>(c)</b> Lognormal σ = 0.7 has C<sub>s</sub>² = e<sup>σ²</sup> − 1 = 0.632. The Allen–Cunneen approximation
+scales the M/M/c wait by (1 + C<sub>s</sub>²)/2 = 0.816: c = 4 gives 2.19 s mean wait.
+Variance is <i>lower</i> than exponential, so the choice stands. In small pools a single long job blocks a large fraction of
+capacity, so the wait depends strongly on service variability; with many servers the pool averages it out.</p>
+<p><b>(d)</b> Average idle headroom = c − a = 2.5 GPUs = <b>60.0 GPU-h per day</b>. An expert lends it
+to preemptible or checkpointed batch work (reclaimed within seconds when interactive jobs arrive) or lets a feedback
+loop size it to the measured p95, as the lab's supervisor does, instead of a fixed reservation.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>A pool can have enough GPUs on average and still make people wait, because arrivals and run times are
+uneven. Offered load tells you the minimum; the <i>tail</i> of the waiting time tells you how many more you need.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>Offered load = arrival rate × service time. One job a minute, each 1.5 minutes long, keeps
+1.5 GPUs busy on average. With c GPUs the queue only drains if c is larger than that.</li><li>Erlang C gives the chance that all c GPUs are busy when a job arrives. That is the chance of waiting at all.</li><li>A job that must wait does so for an exponential time: with all GPUs busy, jobs leave at rate cμ and arrive at
+rate λ, so the backlog shrinks at cμ − λ. Multiply the two facts: P(W &gt; t) = C·e<sup>−(cμ−λ)t</sup>.</li><li>For the p95, set that equal to 0.05 and solve for t: t = ln(C/0.05)/(cμ − λ). For c = 4:
+14.4 s, under the 30 s target; for c = 3: 93.3 s, over it.</li><li>Real service times vary by C<sub>s</sub>² = 0.632 instead of the exponential's 1. Waiting grows with the average
+of arrival and service variability, (1 + C<sub>s</sub>²)/2, so the mean wait shrinks to 82% of the Erlang value.</li></ol><h5>The trap</h5><p>Stopping at the mean. With c = 3 the mean wait is 14 s and looks fine, but most jobs wait 0 s and a few wait
+very long: 14% wait more than 30 s.</p><h5>Quick check</h5><p>Every added GPU should cut the waiting probability by a growing factor. If your numbers fall by a constant step, the Erlang sum is wrong.</p></div><h3>H.2. What EASY backfilling really guarantees</h3><p><b>(a)</b> EASY gives a reservation only to the job at the head of the queue: a later job may start early
+(backfill) only if it does not delay that reservation, judged by the runtime estimates. It promises nothing to the
+other queued jobs, and with wrong estimates not even the head's reservation is exact.</p>
+<p><b>(b)</b> (computed with the lab's simulator)</p>
+<table><tr><th></th><th>Start times</th><th>Mean wait</th><th>Makespan</th></tr>
+<tr><td>Strict FCFS</td><td>R 0, A 10, B 20, C 35</td><td>14.75 s</td><td>135 s</td></tr>
+<tr><td>EASY</td><td>R 0, A 10, B 103, C 3</td><td>27.50 s</td><td>118 s</td></tr></table>
+<p><b>(c)</b> At t = 3 the head A has its reservation at t = 10, when R ends; A needs 8 of 10 GPUs, so 2 GPUs are spare
+during A's run. C needs exactly 2 and backfills: it cannot delay A. But C then holds 2 GPUs until t = 103, and B needs
+all 10, so <b>B starts at 103 instead of 20: delayed by 83 s</b>.
+B was not the head when C backfilled, so EASY never protected it. Makespan improved, but the mean wait got worse.</p>
+<p><b>(d)</b> <b>Conservative backfilling</b> gives every queued job a reservation, in queue order, and lets a job
+backfill only if it delays none of them. B's reservation is t = 20–35 on all 10 GPUs; C (100 s) would overlap it, so C is
+reserved for t = 35, exactly as in FCFS here. Conservative is fairer and more predictable, but it backfills less and
+costs more to compute.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>EASY makes one promise to one job: the head of the queue. Everything else may be pushed back by a job that slips
+in early. The problem is built so that exactly this happens.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>Draw time left to right and write the free GPUs: R holds 6 until t = 10, so 4 are free.</li><li>A (8 GPUs) is the head and cannot start. Find its reservation: the first moment 8 GPUs are free is t = 10, when R ends.</li><li>Test each later job: can it start now, and will A still start at 10? B needs 10 GPUs: no. C needs 2, and 10 − 8 = 2
+are spare during A: yes, so C starts at 3 and runs until 103.</li><li>Now A ends at 20 but C still holds 2 GPUs, so B (all 10) waits for t = 103, not
+20.</li><li>Average the waits: 14.75 s strict, 27.50 s EASY. C gained
+32 s, B lost 83 s.</li></ol><h5>The trap</h5><p>Saying “EASY never delays earlier jobs”. It never delays the <i>head</i>. B was second in line when C was let through.</p><h5>Quick check</h5><p>Makespan: C ends at 103 and B runs 15 s after it, so EASY must end at 118.</p></div><h3>H.3. Dominant Resource Fairness with GPUs and CPUs</h3><p><b>(a)</b> Dominant shares per task: A: max(2/32, 4/256) = 1/16 (GPU); B: max(1/32, 24/256) = 3/32 (CPU).
+DRF equalises dominant shares: x<sub>A</sub>/16 = 3x<sub>B</sub>/32, so x<sub>A</sub> = 1.5·x<sub>B</sub>. GPUs: 2x<sub>A</sub> + x<sub>B</sub> ≤ 32 gives
+x<sub>B</sub> ≤ 8; CPUs: 4x<sub>A</sub> + 24x<sub>B</sub> ≤ 256 gives x<sub>B</sub> ≤ 8.53. So <b>x<sub>A</sub> = 12, x<sub>B</sub> = 8</b>,
+both dominant shares are <b>0.75</b>, all 32 GPUs are used and 240 of 256 CPUs (16 left).</p>
+<p><b>(b)</b> GPU-only: A gets 16 GPUs = 8 tasks; B could use 16 GPUs but its CPUs run out at 9 tasks. Total
+17 tasks with GPUs left idle, versus 20 under DRF. Single-resource fairness wastes GPUs when
+demands are heterogeneous.</p>
+<p><b>(c)</b> With ⟨1, 32⟩ B's dominant share per task is 1/8: x<sub>A</sub> = 2x<sub>B</sub>; GPUs 5x<sub>B</sub> ≤ 32 and CPUs 40x<sub>B</sub> ≤ 256
+both give x<sub>B</sub> = 6.4, so B gets <b>6.4 tasks instead of 8</b>. Lying hurts: DRF is
+<b>strategy-proof</b> (also envy-free, Pareto-efficient and sharing-incentive; Ghodsi et al., NSDI 2011).</p>
+<p><b>(d)</b> Every task of either user needs a GPU and none is left, so the CPUs cannot be used by these users. That is
+Pareto efficiency, not a defect; a third user with CPU-only tasks could use them.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>Users want different mixes of resources, so “equal GPUs” is not equal treatment. DRF compares users by the resource
+each one uses most of, and raises everybody's share of it together.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>For each user, what fraction of the cluster does one task take, per resource? The larger fraction is the dominant share.
+A: 2/32 of the GPUs against 4/256 of the CPUs, so GPUs. B: 1/32 against 24/256, so CPUs.</li><li>Equal dominant shares: x<sub>A</sub>·(1/16) = x<sub>B</sub>·(3/32). So A gets 1.5 tasks for each task of B.</li><li>Raise both until something runs out. GPUs: 2·1.5x<sub>B</sub> + x<sub>B</sub> = 32 gives x<sub>B</sub> = 8. CPUs would last until
+8.53, so the GPUs run out first.</li><li>Both now hold 75% of their dominant resource. Note that they hold more than half each: their needs complement each other.</li><li>For the lie, repeat with B's claim of 32 CPUs. Its dominant share per task rises, so equalising gives it fewer tasks.</li></ol><h5>The trap</h5><p>Comparing the users' GPU counts (24 against 8) and calling it unfair. B holds 75% of the CPUs at the same time.</p><h5>Quick check</h5><p>GPUs used: 2·12 + 8 = 32. CPUs used: 4·12 + 24·8 = 240, within 256.</p></div><h3>H.4. Checkpointing a 16,384-GPU training run</h3><p><b>(a)</b> M = 50,000 h / 16,384 = <b>3.05 h = 10,986 s</b>.</p>
+<p><b>(b)</b> Young: τ = √(2CM) = <b>1,624 s (27.1 min)</b>. Daly:
+τ = √(2CM)·[1 + ⅓√(C/2M) + C/(18M)] − C = <b>1,545 s (25.7 min)</b>.
+The two agree within 5% because C ≪ M.</p>
+<p><b>(c)</b> Waste ≈ C/τ (writing) + (τ/2 + R)/M (lost work plus restart, per failure). At Young's τ: efficiency
+≈ 1 − 0.074 − 0.129 = <b>79.8 %</b>. With a 1-hour
+interval: <b>74.8 %</b>; the habit costs about 4.9 % of a 16k-GPU machine.</p>
+<p><b>(d)</b> C = 10 s: τ = <b>469 s (7.8 min)</b>, efficiency <b>94.1 %</b>.
+The checkpoint change mattered more: it shrinks both terms that scale with √C (the writing and the lost work), while R
+only enters as R/M. At this scale restart time is the next target: it now costs 1.6%.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>Saving too often wastes time writing; saving too rarely wastes the work lost at each failure. The best interval
+balances the two, and one broken GPU in 16,384 stops everything.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>Failures of independent parts add up: 16,384 parts fail 16,384 times as often, so M = 50,000 h / 16,384 = 3.05 h.</li><li>Waste per unit time = C/τ (writing) + τ/(2M) (on average half an interval is lost per failure). Derivative zero:
+−C/τ² + 1/(2M) = 0, so τ = √(2CM). At this point the two wastes are equal.</li><li>With C = 120 s: τ = 1624 s. Writing and lost work each cost 7.4%; the restart adds
+R/M = 5.5%. Efficiency 79.8%.</li><li>The hourly habit spends only 3.3% writing, but loses 30 minutes per failure, every 3.1 h: efficiency 74.8%.</li><li>With C = 10 s the optimum falls by √12 ≈ 3.5 to 469 s, and so do both wastes.</li></ol><h5>The trap</h5><p>Forgetting that one GPU failing stops all of them, and planning with the 50,000 h of a single GPU.</p><h5>Quick check</h5><p>Because of the square root, quartering the checkpoint time halves the interval and halves the waste. If yours does not, recheck.</p></div><h3>H.5. Hierarchical all-reduce</h3><p><b>(a)</b> Ring: 2(p−1)α + 2·(p−1)/p·n/B = 2·63·5 µs + 2·(63/64)·2 GB / 50 GB/s = <b>79.4 ms</b>.</p>
+<p><b>(b)</b> Reduce-scatter in the node: (7/8)·2 GB / 450 GB/s + 7 µs = 3.90 ms. Each GPU now owns 1/8 of the
+gradient (250 MB) and all-reduces it with its peers on the same rail in the other 7 nodes: 2·(7/8)·0.25 GB / 50 GB/s
++ 14·5 µs = 8.82 ms. All-gather in the node: 3.90 ms. Total <b>16.6 ms,
+4.8× faster</b>. The slow network now carries 1/8 of the data per GPU while all 8 rails work in parallel;
+the fast NVLink takes the rest. That is why rail-optimised fabrics put GPU <i>k</i> of every node on rail <i>k</i>.</p>
+<p><b>(c)</b> Setting the two equal: n* = p·B·α·(p − 1 − log₂p) = 64·50 GB/s·5 µs·57 = <b>912 MB</b>. Below that the
+tree wins, because the ring's 2(p−1) latency steps dominate. A 10 MB bucket is far below n*: NCCL picks trees or
+hierarchical algorithms for it, and bucket size is a real tuning knob between latency and overlap.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>Move most of the bytes over the fast network and as few as possible over the slow one. The order of the steps makes
+the slow network carry one eighth of the data.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>The α–β model: a message costs α (start-up) plus bytes/B (transfer). A ring all-reduce on p GPUs does 2(p − 1) messages
+of n/p bytes each.</li><li>Flat: all 126 steps pay for the slow network. 79.4 ms, nearly all of it transfer.</li><li>Hierarchical, step 1: inside each node, add up and split the result (reduce-scatter). Each GPU ends with 1/8 of the sum,
+250 MB, after 3.90 ms.</li><li>Step 2: GPU k of every node talks only to GPU k of the other nodes, on its own rail, about its 250 MB: 8.82 ms.</li><li>Step 3: share the pieces inside the node (all-gather), as long as step 1. Sum: 16.6 ms, 4.8× faster.</li><li>For ring against tree, the tree sends 2n/B and the ring 2n/B·(p − 1)/p: the ring saves 2n/(pB) of transfer and pays
+2(p − 1 − log₂p)·α more start-up. Equate the two for n*.</li></ol><h5>The trap</h5><p>Using the 2 GB in step 2. After the reduce-scatter each GPU is responsible for an eighth only; that is the whole point.</p><h5>Quick check</h5><p>Step 2 moves 1/8 of the data over the same links, so it should take about 1/8 of the flat time. It does.</p></div><h3>H.6. Why long-context decoding never becomes compute-bound</h3><p><b>(a)</b> 2 (K and V) × 80 layers × 8 heads × 128 × 2 bytes = <b>327,680 bytes ≈ 320 KiB per token</b>;
+× 4,096 = <b>1.34 GB per request</b>.</p>
+<p><b>(b)</b> 0.9 × 4 × 80 GB − 140 GB of weights = 148 GB, so <b>b<sub>max</sub> = 110</b>.</p>
+<p><b>(c)</b> t(b) = max( (140 GB + b·1.34 GB) / (4 × 3.35 TB/s), 2·70·10⁹·b / (4 × 989 TFLOP/s × 0.5) ).
+Each extra request adds 1.34 GB / 13.4 TB/s = 0.100 ms of memory time but only
+0.071 ms of compute: the ratio is 1.42 &gt; 1. The memory term starts higher
+(weights) <i>and</i> grows faster, so decode is memory-bound for every b. The deciding ratio is KV bytes per token × context
+against FLOPs per token: attention over the KV cache does about 8 FLOPs per byte read (64 query heads share each of the 8
+KV heads), far below the GPU's ridge of about 295 FLOP/byte, and the weights are shared by the batch while the KV cache is not.</p>
+<p><b>(d)</b> At b = 110: t = 21.5 ms per step, <b>5,124 tokens/s</b>
+(compute would need only 7.8 ms). With fp8 KV the cache halves: b = 220, t = 21.5 ms,
+<b>10,249 tokens/s</b>. Throughput doubles because both the capacity limit and the step time are set by bytes,
+not FLOPs; faster tensor cores would only shrink a term that is already not the maximum.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>Generating a token reads a lot of memory and computes little. Adding requests to the batch adds both, but memory time
+grows faster, so more compute power never helps.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>One token leaves a key and a value in every layer: 2 × 80 × 8 × 128 numbers of 2 bytes = 327,680 bytes.
+A 4,096-token request holds 1.34 GB.</li><li>Memory: 0.9 × 320 GB less 140 GB of weights leaves 148 GB, so 110 requests.</li><li>Step time is the larger of two times. Memory: every step reads all weights once and every request's cache once.
+Compute: about 2 FLOPs per parameter and request.</li><li>Compare them at b = 0 and per extra request. At b = 0 memory already costs 10.4 ms and compute nothing. Per
+request memory grows 1.42 times as fast. A line that starts higher and rises faster is never caught.</li><li>Throughput = batch ÷ step time = 5,124 tokens/s. Half-size KV entries allow twice the batch and the
+cache read per step stays the same: 10,249 tokens/s.</li></ol><h5>The trap</h5><p>Assuming a larger batch must become compute-bound. That holds when only the weights are read; here every request brings its own cache.</p><h5>Quick check</h5><p>At the largest batch compute takes 7.8 ms and memory 21.5 ms. The GPU's tensor cores idle most of the step.</p></div><h3>H.7. Fitting a 13B model on 80 GB GPUs</h3><p><b>(a)</b> Mixed-precision Adam needs 16 bytes per parameter: fp16 weights 2, fp16 gradients 2, fp32 master weights,
+momentum and variance 12. Without ZeRO: <b>208 GB</b>, impossible. ZeRO-1 shards the optimizer
+(2 + 2 + 12/8 bytes): <b>71.5 GB</b>; ZeRO-2 also the gradients: <b>48.75 GB</b>; ZeRO-3 also the
+weights: <b>26 GB</b>.</p>
+<p><b>(b)</b> 5·a·s/h = 5·40·4096/5120 = 160, so without recomputation s·h·(34+160)·40 = <b>163 GB</b>. FlashAttention
+removes the 160 term: <b>28.5 GB</b>. Full recomputation keeps only each layer's input (2·s·h bytes):
+<b>1.68 GB</b>.</p>
+<p><b>(c)</b> Limit 72 GB (80 GB less a 10 % reserve for buffers and fragmentation):</p>
+<table><tr><th>Model states</th><th>Activations</th><th>Total</th><th>Fits</th></tr><tr><td>ZeRO-1</td><td>no recompute</td><td>234.2 GB</td><td>✗</td></tr><tr><td>ZeRO-1</td><td>FlashAttention</td><td>100.0 GB</td><td>✗</td></tr><tr><td>ZeRO-1</td><td>full recompute</td><td>73.2 GB</td><td>✗</td></tr><tr><td>ZeRO-2</td><td>no recompute</td><td>211.5 GB</td><td>✗</td></tr><tr><td>ZeRO-2</td><td>FlashAttention</td><td>77.3 GB</td><td>✗</td></tr><tr><td>ZeRO-2</td><td>full recompute</td><td>50.4 GB</td><td>✓</td></tr><tr><td>ZeRO-3</td><td>no recompute</td><td>188.7 GB</td><td>✗</td></tr><tr><td>ZeRO-3</td><td>FlashAttention</td><td>54.5 GB</td><td>✓</td></tr><tr><td>ZeRO-3</td><td>full recompute</td><td>27.7 GB</td><td>✓</td></tr></table>
+<p>Cheapest first among those that fit: ZeRO-3 + FlashAttention (about +50 % data-parallel traffic, usually overlapped with
+compute), then ZeRO-2 + full recomputation (about +33 % compute for the second forward pass). Selective recomputation of
+only the attention part sits in between.</p>
+<p><b>(d)</b> Plain DP all-reduces 2Ψ bytes per step; ZeRO-3 all-gathers the weights in the forward and backward passes and
+reduce-scatters the gradients: about <b>3Ψ, 1.5×</b>.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>Two things fill the memory: the model's state (weights, gradients, optimizer) and the activations kept for the backward
+pass. ZeRO shrinks the first, recomputation the second, and you pay for each in a different currency.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>State: 16 bytes per parameter. 13 billion × 16 = 208 GB, over twice what a GPU has.</li><li>Of the 16 bytes, 12 are optimizer, 2 gradients, 2 weights. ZeRO-1 spreads the 12 over 8 GPUs, ZeRO-2 also the gradients,
+ZeRO-3 everything: 16/8 = 2 bytes per parameter.</li><li>Activations: in s·h·(34 + 5·a·s/h), the second term is the attention matrix. Here it is 160 against 34, so it is over 80%
+of the 163 GB. FlashAttention computes it in pieces without storing it: 28.5 GB.</li><li>Recomputation keeps only each layer's input (1.68 GB) and runs the layer again when needed.</li><li>Add the two columns and compare with 72 GB (80 less 10%), then order what fits by what it costs: communication for
+ZeRO-3, compute for recomputation.</li></ol><h5>The trap</h5><p>Using all 80 GB. ZeRO-2 with FlashAttention needs 77.3 GB: it fits on paper and fails in practice, because
+buffers and fragmentation take their share.</p><h5>Quick check</h5><p>ZeRO-3 on 8 GPUs must be exactly 1/8 of the state without ZeRO.</p></div><h3>H.8. Pipeline bubbles</h3><p><b>(a)</b> The bubble is (p − 1) stage-times at the start and end of each step, against m micro-batches of work:
+fraction (p − 1)/(m + p − 1). For ≤ 5 %: m ≥ 19·(p − 1) = <b>133</b>.</p>
+<p><b>(b)</b> Interleaving gives each GPU v chunks, so the fill and drain shrink by v: (p − 1)/(v·m + p − 1) ≤ 5 % needs
+<b>m ≥ 34</b>. The price is v times more pipeline messages (point-to-point sends between chunks) and somewhat more
+activation memory; m must also be a multiple of p in Megatron's implementation.</p>
+<p><b>(c)</b> m = 64: 1F1B 9.9 %, interleaved 2.7 %.</p>
+<p><b>(d)</b> GPipe runs all m forwards before any backward, so the first stage holds activations for m micro-batches.
+1F1B starts backwards as soon as possible, so a stage never holds more than p: memory is bounded by the pipeline depth
+instead of the batch size, with the same bubble.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>A pipeline is empty at the start and drains at the end. The more micro-batches pass through, the less those two ends matter.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>With 8 stages the last one waits 7 stage-times for its first micro-batch, and the first one waits as long at the
+end. Each stage works for m of m + 7 time units, so the idle fraction is (p − 1)/(m + p − 1).</li><li>Set it to 5% and solve: p − 1 = 0.05(m + p − 1), so m = 19(p − 1) = 133.</li><li>Interleaving cuts each stage into 4 chunks. A chunk takes a quarter of the time, so filling the pipeline does too:
+replace m by 4m. m = 34 is enough.</li><li>At m = 64: 9.9% against 2.7%.</li><li>For the memory question, count live activations: they exist from a micro-batch's forward pass until its backward pass.
+GPipe finishes all m forwards first; 1F1B has at most p in flight.</li></ol><h5>The trap</h5><p>Thinking 1F1B has a smaller bubble than GPipe. The bubble is the same; what it saves is memory.</p><h5>Quick check</h5><p>p = 1 must give no bubble, and a huge m must bring it to zero. The formula does both.</p></div><h3>H.9. Speculative decoding</h3><p><b>(a)</b> The round yields k accepted tokens (k = 0 … γ) plus one token from the target. P(k ≥ j) = α<sup>j</sup>, so
+E[tokens] = 1 + Σ<sub>j=1..γ</sub> α<sup>j</sup> = <b>(1 − α<sup>γ+1</sup>)/(1 − α)</b>.</p>
+<p><b>(b)</b> A round costs γ·c + 1 target steps, so the speed-up is E/(γc + 1).</p>
+<table><tr><th>γ</th><th>E[tokens]</th><th>speed-up (memory-bound)</th><th>speed-up (compute-bound)</th></tr><tr><td>1</td><td>1.800</td><td>1.71×</td><td>0.88×</td></tr><tr><td>2</td><td>2.440</td><td>2.22×</td><td>0.79×</td></tr><tr><td>4</td><td>3.362</td><td>2.80×</td><td>0.65×</td></tr><tr><td>6</td><td>3.951</td><td>3.04×</td><td>0.54×</td></tr><tr><td>8</td><td>4.329</td><td>3.09×</td><td>0.46×</td></tr><tr><td>10</td><td>4.571</td><td>3.05×</td><td>0.40×</td></tr></table>
+<p>γ = 4 gives <b>2.80×</b>; the best is <b>γ = 8 (3.09×)</b>, with a flat optimum from 6 to 9.</p>
+<p><b>(c)</b> Need (1 − α⁵)/(1 − α) &gt; 1.2: <b>α &gt; 0.17</b>. Speculation is robust in the memory-bound regime because the
+verification is almost free.</p>
+<p><b>(d)</b> When verifying γ + 1 tokens costs γ + 1 steps, the speed-up becomes E/(γ + 1 + γc) &lt; 1 for every γ (last column):
+speculation <i>slows</i> decoding. A serving system must turn it off or shorten γ as the batch grows, which vLLM and
+TensorRT-LLM do adaptively.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>Guess several tokens with a cheap model and check them all at once. When checking costs no more than making one token,
+every right guess is free. When it costs as much as making them all, guessing only adds work.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>The j-th guess counts only if it and all before it are right: probability α<sup>j</sup>.</li><li>Expected tokens = Σ P(at least j accepted) + 1 for the target's own token = 1 + α + … + α<sup>γ</sup>: a geometric series.</li><li>γ = 4, α = 0.8: 3.362 tokens for 1 + 4·0.05 = 1.2 steps: 2.80×.</li><li>Larger γ adds α<sup>γ+1</sup> tokens and 0.05 steps. Gains shrink, cost does not: the best is γ = 8, but the curve is flat around it.</li><li>If verification costs γ + 1 steps, compare E with γ + 1 + 0.05γ. E can never exceed γ + 1, so the ratio is below 1 always.</li></ol><h5>The trap</h5><p>Quoting the speed-up without saying at which load. The same setting that helps one user slows down a full server.</p><h5>Quick check</h5><p>α = 1 must give γ + 1 tokens, and α = 0 exactly one. Both follow from the series.</p></div><h3>H.10. Spending a power budget</h3><p><b>(a)</b> Equal cap 30,000/64 = 469 W: total speed <b>54.9</b> GPU-equivalents. 48 GPUs at 625 W: <b>46.0</b>.
+Above the knee speed is concave (cube root) in power, so by Jensen's inequality spreading power equally beats
+concentrating it.</p>
+<p><b>(b)</b> 15 kW over 64 GPUs is 234 W each, below the knee where speed is linear in P − 70: every running GPU wastes
+70 W of fixed overhead. Total 26.5. The optimum runs <b>39 GPUs at 385 W</b> (just at the
+385 W knee): total <b>30.9</b>. Rule: <b>never cap below the knee; switch GPUs off until the rest run at
+the knee or above, then spread equally.</b></p>
+<p><b>(c)</b> Idle GPUs now burn 64 × 70 W = 4,480 W whatever you do, leaving 10,520 W of dynamic power, shared by n running GPUs
+at P = 70 + 10,520/n. Below the knee speed is linear in P − 70, so the total is the same for <b>every n from
+34 to 64: 26.5</b>, and concentrating further pushes GPUs above the knee into the concave region and
+loses (24 GPUs at 508 W: 21.3). The whole gain of (b), 4.4 GPU-equivalents, came from
+<i>switching GPUs off</i>, not from the cap. That is why powering off idle nodes (the lab's autoscaler) matters as much as
+power capping.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>What matters is the shape of the speed curve. Where it bends down (above the knee) spreading power is best; where each GPU has to
+pay 70 W before doing anything, fewer GPUs are best.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>Above the knee speed is a cube root: the first extra watt buys more than the last. Moving a watt from a fast GPU to a slow one
+gains, so equal caps win: 54.9 against 46.0.</li><li>At 15 kW, 64 GPUs get 234 W each. 64 × 70 = 4,480 W, 30% of the budget, only keeps them on. Total speed 26.5.</li><li>Look for the best speed per watt of one GPU: below the knee it rises with P (the 70 W is spread over more work), above it
+falls. So run every GPU near the knee, 385 W: 15,000/385 ≈ 39 GPUs, total 30.9.</li><li>If idle GPUs keep drawing 70 W, the 4,480 W are gone anyway. The remaining 10,520 W buy the same speed per watt on any
+number of GPUs below the knee, so the choice no longer matters (n from 34 to 64).</li></ol><h5>The trap</h5><p>Carrying “spread the power” from part (a) to part (b). It is right above the knee and wrong below it.</p><h5>Quick check</h5><p>Part (c) must equal the equal-cap result of part (b) with 64 GPUs, 26.5: same power, same GPUs on.</p></div><h3>H.11. Beating first-fit decreasing at MIG packing</h3><p><b>(a)</b> Memory: 38 slices / 8 → ≥ 5 GPUs. Compute: 34 slices / 7 → ≥ 5 GPUs. Five GPUs offer 35
+compute slices for 34 needed, so a 5-GPU layout may waste at most one compute slice in total.</p>
+<p><b>(b)</b> The packer's layout: GPU 0: 3g.40gb@0, 3g.40gb@4; GPU 1: 3g.40gb@0, 3g.40gb@4; GPU 2: 2g.20gb@0, 2g.20gb@2, 2g.20gb@4, 1g.10gb@6; GPU 3: 2g.20gb@0, 2g.20gb@2, 2g.20gb@4, 1g.10gb@6; GPU 4: 1g.10gb@0, 1g.10gb@1, 1g.10gb@2, 1g.10gb@3, 1g.10gb@4, 1g.10gb@5, 1g.10gb@6; GPU 5: 1g.10gb@0.
+Largest first, it pairs the 3g instances: 3g@0 + 3g@4 fills all 8 memory slices but only <b>6 of 7 compute slices</b>, so two
+GPUs each strand a compute slice. A 5-GPU layout may waste only one (35 − 34), so after pairing, a sixth GPU is
+unavoidable. (The 2g GPUs also leave slice 7 empty, since neither 2g nor 1g may start there, but they use all 7 compute
+slices.)</p>
+<p><b>(c)</b> Put each 3g at slice <b>4</b> instead. Slices 0–3 then take two 2g (starts 0 and 2): 3 + 2 + 2 = 7 compute slices and
+all 8 memory slices, nothing wasted. <b>5 GPUs</b>, meeting the lower bound:
+GPU 0: 3g.40gb@4, 2g.20gb@0, 2g.20gb@2; GPU 1: 3g.40gb@4, 2g.20gb@0, 2g.20gb@2; GPU 2: 3g.40gb@4, 2g.20gb@0, 2g.20gb@2; GPU 3: 3g.40gb@4, 1g.10gb@0, 1g.10gb@1, 1g.10gb@2, 1g.10gb@3; GPU 4: 1g.10gb@0, 1g.10gb@1, 1g.10gb@2, 1g.10gb@3, 1g.10gb@4, 1g.10gb@5 (checked against the lab's placement rules).</p>
+<p><b>(d)</b> With two resources (memory and compute slices) and start-offset rules, greedy "largest first, first valid start"
+optimises one dimension and strands the other: two 3g fill memory but not compute. Where an item goes inside a GPU
+matters as much as which GPU: a 3g at slice 4 leaves the flexible low offsets free, a 3g at 0 leaves only the restricted
+high ones. One GPU has only a few dozen valid layouts, so an exact solver is cheap: enumerate the layout patterns and solve
+a small integer program over them (column generation, as in cutting-stock problems).</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>A GPU's slices are like a shelf with fixed compartments, and there are two kinds of space. Filling one kind perfectly can
+strand the other, so a greedy packer loses a whole GPU.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>Add up the demand: 38 memory slices and 34 compute slices. Divide by 8 and by 7 and round up: both say at least 5 GPUs.</li><li>Count the slack at 5 GPUs: 35 compute slices less 34 needed leaves 1. Any layout that wastes 2 needs a sixth GPU.</li><li>Look at what the packer does: two 3g fill a GPU's memory (4 + 4 = 8) but only 3 + 3 = 6 of its compute. Four 3g make two such
+GPUs: 2 wasted, one too many.</li><li>Search for combinations that use all 7 compute slices: 3 + 2 + 2 = 7 with memory 4 + 2 + 2 = 8. Perfect, if the starts allow it.</li><li>Starts: 2g may begin at 0, 2 or 4, so two of them cover 0–3. The 3g must then begin at 4, which is allowed. Use this three
+times; the fourth 3g takes four 1g; the last six 1g go on the fifth GPU.</li></ol><h5>The trap</h5><p>Trusting the packer's 6 because “first-fit decreasing is near-optimal”. Its guarantee is for one resource without position rules.</p><h5>Quick check</h5><p>Count the instances in the 5-GPU layout: 3 + 1 = 4 of 3g, 3 × 2 = 6 of 2g, 4 + 6 = 10 of 1g. The packer's answer has 6 GPUs.</p></div><h3>H.12. Least-attained service vs FCFS with heavy tails</h3><p><b>(a)</b> E[S] = 10.9 min, E[S²] = 1000.9 min², λ = ρ/E[S] = 0.0734/min. Pollaczek–Khinchine:
+W<sub>q</sub> = λE[S²]/(2(1 − ρ)) = <b>183.7 min</b> for everyone. Response: short <b>184.7</b>, long
+<b>283.7</b>, mean <b>194.6 min</b>.</p>
+<p><b>(b)</b> Short jobs (x = 1): ρ₁ = λ·1 = 0.0734, so T(1) = <b>1.12 min</b>. Long jobs (x = 100): ρ₁₀₀ = ρ = 0.8,
+T(100) = <b>1418 min</b>. Mean <b>142.8 min</b>.</p>
+<p><b>(c)</b> LAS makes short jobs see an almost empty system (165× faster) and cuts the mean by
+27%, but long jobs take 5.0× longer: they are starved whenever short work arrives.
+LAS needs only attained service, which the scheduler measures, so it works without runtime estimates. Tiresias
+discretises it into a few priority levels (so jobs are not preempted at every tick), uses attained GPU-time for
+multi-GPU jobs (2D-LAS), and promotes jobs that have waited too long, bounding the starvation that (b) shows.</p><div class="sx"><div class="t">Explanation</div><h5>The idea</h5><p>First-come-first-served makes a one-minute job wait behind a 100-minute one. LAS lets whoever has received the least go
+first, so short jobs finish before long ones get in the way, and the long ones pay.</p><h5>Step by step</h5><ol style="margin:2px 0 6px;padding-left:18px"><li>Averages: E[S] = 0.9·1 + 0.1·100 = 10.9 min, and E[S²] = 1000.9. The square is dominated by the rare long jobs; that is the heavy tail.</li><li>Arrival rate from the load: λ = 0.8/10.9 = 0.0734 per minute.</li><li>FCFS: the wait depends on E[S²], not on your own size: 184 min for everyone. A one-minute job waits 184 times its length.</li><li>LAS for x = 1: only work up to 1 minute per job can be ahead of you, so ρ₁ = 0.0734: an almost empty system. T(1) = 1.12 min.</li><li>LAS for x = 100: everybody can overtake you, so you see the full load 0.8, squared in the formula: 1418 min.</li><li>Weight by 90% and 10%: 143 min against 195 min under FCFS.</li></ol><h5>The trap</h5><p>Reporting only the mean. It improves, while every tenth job gets several times slower; whether that is acceptable is a policy question.</p><h5>Quick check</h5><p>If all jobs had the same size LAS would have no short jobs to favour, and the mean would get worse. The gain comes from the spread of sizes.</p></div></section></div></body></html>

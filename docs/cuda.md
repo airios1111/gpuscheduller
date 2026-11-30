@@ -89,6 +89,9 @@ The published planner benchmark uses the Python engine without chains; its figur
 `cuda` to pay off only with large batches: simulation is full of branches, so a GPU thread is far slower
 than a CPU core, and only numbers can make up for it. Measure with `bench`.
 
+**More search.** A compiled engine makes `--algorithm portfolio --budget 3000` affordable: see
+[research-algorithms.md](research-algorithms.md).
+
 **Limits.** Team quotas and nodes with more than 64 GPUs need the Python engine: `native` and `cuda`
 refuse them, `auto` falls back to Python. `--workers` is ignored with a compiled engine, and `--split`
 does not accept one. The planning service and `gpuplan-sync` use the Python engine.

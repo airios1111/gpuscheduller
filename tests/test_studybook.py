@@ -61,7 +61,11 @@ class TestStudyBook(unittest.TestCase):
         with open(os.path.join(ROOT, "docs", "expert-exam.html"), encoding="utf-8") as f:
             exam = f.read()
         self.assertIn("Beating first-fit decreasing", exam)
-        self.assertNotIn('id="appH"', exam)  # the exam has no solutions
+        self.assertEqual(exam, X.exam_html(), "run python tools/studybook_expert.py")
+        self.assertLess(exam.index('id="appG"'), exam.index('<section class="brk" id="appH"'))  # solutions come last
+        self.assertEqual(exam.count(">Explanation<"), len(X.problems()))
+        self.assertEqual(len(X.studybook_expert_explain.explanations(X)), len(X.problems()))
+        self.assertNotIn("are in Appendix H", exam)
 
     def test_colab_notebook(self):
         import json

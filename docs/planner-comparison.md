@@ -139,6 +139,9 @@ tries them all, and the plan it prints is optimal within its model. The header s
 20-level suite that covers levels 1–11 and 15. The one miss above has 46,000 allocations, more
 than the exact limit, so it was searched heuristically. Raise `--exact-limit` to cover it.
 
+Lower bounds extend this to large problems: `--bounds` (see [research-algorithms.md](research-algorithms.md)) proves the
+lateness of 24 of 60 unseen medium instances optimal for the planner's own search at 3,000 simulations, 26 for the portfolio.
+
 ## 4. What changed in this version, and why
 
 | Change | Why | Effect |
@@ -161,6 +164,8 @@ than the exact limit, so it was searched heuristically. Raise `--exact-limit` to
 | **Serving targets** (`latency_slo_ms`, `qps_profile`) | services were sized for one average load | batch capped by per-token latency; extra replicas at daily peaks, and plans keep room for them |
 | **Trace replay** (`gpusched.traces`) | random instances only | replay windows of Helios-format, Alibaba PAI or Philly traces against the policies |
 | **Faster backfill; parallel search; split by pool** | large clusters | evaluations about 2× faster on 300 workloads (identical results); `--workers` and `--split pool` (see below) |
+| **Compiled engines** (`--engine`, [cuda.md](cuda.md)) | simulation is the bottleneck | identical plans about 14× sooner on 10 benchmark instances; the CUDA engine is compiled but not yet run on a GPU |
+| **Published searches and lower bounds** (`--algorithm`, `--bounds`, [research-algorithms.md](research-algorithms.md)) | compare with the literature; certify plans | portfolio: 6.5% less lateness at 3,000 simulations on unseen instances (31 better, 15 worse, p = 0.026); no gain at 300, so the default is unchanged |
 
 ## 5. Where the others are better, and how to combine them
 

@@ -50,7 +50,7 @@ See [docs/production.md](docs/production.md) for the API, the exporters, re-plan
   interval (Young's formula) and optimizer weight.
 - **Class agents** (interactive, batch, long-running): each has its own queue order and placement.
   - Queue orders: priority + aging, FIFO, SRPT, **Tiresias**, **Themis**.
-  - Placement: best-fit, first-fit, spread, topology-aware.
+  - Placement: best-fit, first-fit, spread, topology-aware, FGD.
   - Optional **branch-and-bound lookahead optimizer**.
 - **Facility agents:** autoscaler, cloud bursting, chaos schedule, canary driver rollouts,
   predictive HBM maintenance, cost and energy metering, SLA alerts.
@@ -96,9 +96,10 @@ python main.py --help
 | [docs/dashboard-tutorial.md](docs/dashboard-tutorial.md) | **Hands-on tutorial**: 16 lessons (≈3 h) with steps, the exact results to expect, screenshots and self-checks ([PDF](docs/dashboard-tutorial.pdf)) |
 | [docs/web-dashboard.md](docs/web-dashboard.md) | the web dashboard: layout, colour code, all 15 builds, 8 step-by-step examples, HTTP API, what is modelled |
 | [docs/diagrams.md](docs/diagrams.md) | every diagram: agent hierarchy, feedback loop, job lifecycle, preemption, system architecture, real-backend sequence, request flow, canary, checkpoint timeline, storyboard map |
+| [docs/research-algorithms.md](docs/research-algorithms.md) | **Research algorithms**: LAHC, DLAS, iterated greedy, ATC, a portfolio, FGD placement and lower bounds, with sources, what was changed, and measured results on unseen instances |
 | [docs/cuda.md](docs/cuda.md) | **CUDA code**: the kernel suite, a checkpointing CUDA job the scheduler can run, and compiled planner engines (C++ and CUDA) that return the Python planner's exact results |
 | [examples/cuda_colab.ipynb](examples/cuda_colab.ipynb) | **Try CUDA and the scheduler on a free cloud GPU** (Google Colab): compile and run the Appendix F program, CUDA experiments, the GPU commands, and the node daemon + demo job on a real NVIDIA GPU |
-| [docs/expert-exam.pdf](docs/expert-exam.pdf) | **Expert problem set**: 12 hard problems (queueing, backfilling, DRF, checkpointing at scale, all-reduce, LLM serving and training memory, pipelines, speculative decoding, power, MIG, LAS) for testing an expert; worked solutions in Appendix H of the study book |
+| [docs/expert-exam.pdf](docs/expert-exam.pdf) | **Expert problem set**: 12 hard problems (queueing, backfilling, DRF, checkpointing at scale, all-reduce, LLM serving and training memory, pipelines, speculative decoding, power, MIG, LAS) for testing an expert, followed by worked solutions, each with a step-by-step explanation, the trap and a quick check |
 | [docs/workload-planner.md](docs/workload-planner.md) | **Workload planner**: describe training, inference and batch workloads (model size, tokens, QPS, deadlines, priorities); the planner sizes them (memory floor, scaling), searches shapes, order and placement against an objective, verifies the result, and right-sizes the cluster. Supports mixed GPU pools, dependencies between workloads, and an exact mode that proves small plans optimal. Includes a 20-level easy→very-hard suite (`python -m gpusched.planner_suite`) |
 | [docs/production.md](docs/production.md) | **Running the planner in production**: the planning service API (static token or OIDC single sign-on with viewer/planner/admin roles, limits, metrics, audit log, plan store and timeline pages), exporting plans to Slurm and Kubernetes + Kueue, live re-planning from Slurm or Kubernetes state (`gpuplan-sync`), calibration from job history, deadline risk, scale and timing guidance, security, the Docker image and a highly available [Kubernetes manifest](deploy/kubernetes/planner-service.yaml) |
 | [docs/products-comparison.md](docs/products-comparison.md) | **GPU scheduling products compared** ([PDF](docs/products-comparison.pdf)): gpusched against Slurm, LSF, PBS Pro, Kueue, HyperPod, Volcano, YuniKorn, Run:ai/KAI, Ray and SkyPilot: licences, capabilities, a positioning map, benchmark evidence and which to choose, with vendor sources |

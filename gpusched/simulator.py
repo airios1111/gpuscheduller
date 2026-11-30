@@ -14,7 +14,7 @@ from dataclasses import replace as dc_replace
 from typing import Optional
 
 from .model import Cluster, ClusterConfig, IndexedCluster, Job
-from .placement import Placement, can_ever_fit, domains_spanned, max_domain, place_job, place_pods
+from .placement import Placement, can_ever_fit, demand_of, domains_spanned, max_domain, place_job, place_pods
 
 EPS = 1e-9
 
@@ -130,6 +130,8 @@ class Simulator:
     # ------------------------------------------------------------------ run
     def run(self) -> SimResult:
         self.cluster = IndexedCluster.build(self.cfg)
+        if self.sched.placement == "fgd":
+            self.cluster.demand = demand_of(self.jobs)
         self.states = {j.id: JobState(j, i, j.duration) for i, j in enumerate(self.jobs)}
         for j in self.jobs:
             unknown = [d for d in j.after if d not in self.states or d == j.id]

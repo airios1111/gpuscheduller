@@ -27,6 +27,7 @@ complete placement or nothing. That is what makes gang admission all-or-nothing.
 | **first-fit** | first node in index order that fits | lowest-numbered free GPUs | simple bin-packing |
 | **spread** | node with the most free GPUs | lowest-numbered free GPUs | default `LeastAllocated` (Recipe 2), inference HA |
 | **topology-aware bin-pack** | see below | tightest NVLink domain that fits, otherwise the fewest domains | Kueue TAS, KAI and Volcano topology plugins, Slurm `--switches` |
+| **FGD** | node where the GPUs that typical pods could not use grow least (Weng et al., ATC '23) | lowest-numbered free GPUs | research; see [research-algorithms.md](research-algorithms.md) |
 
 Topology-aware scoring, in priority order:
 1. For multi-pod jobs, first try to place the whole job inside a **single rack**, starting with the

@@ -154,6 +154,8 @@ class ClusterConfig:
 class Cluster:
     """Mutable allocation state: owner[node][gpu] = job id or None."""
 
+    demand: tuple = ()  # the workload FGD placement plans for: see placement.demand_of
+
     def __init__(self, specs: list[NodeSpec], owner: Optional[list[list]] = None):
         self.specs = specs
         self.owner = owner if owner is not None else [[None] * s.gpus for s in specs]
@@ -176,7 +178,9 @@ class Cluster:
         return cls(specs)
 
     def clone(self) -> "Cluster":
-        return Cluster(self.specs, [row[:] for row in self.owner])
+        c = Cluster(self.specs, [row[:] for row in self.owner])
+        c.demand = self.demand
+        return c
 
     # --- queries -------------------------------------------------------
     @property
@@ -288,7 +292,7 @@ class IndexedCluster(Cluster):
 
     def clone(self) -> "IndexedCluster":
         c = IndexedCluster.__new__(IndexedCluster)
-        c.specs = self.specs
+        c.specs, c.demand = self.specs, self.demand
         c.owner = [row[:] for row in self.owner]
         c._free = [set(f) for f in self._free]
         c._held = {k: list(v) for k, v in self._held.items()}

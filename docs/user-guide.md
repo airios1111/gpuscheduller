@@ -36,7 +36,7 @@ the job list. The description below the list explains what the preset demonstrat
 ### Scheduler
 | Setting | Options |
 |---|---|
-| Placement | best-fit (bin-pack), first-fit, spread (least-allocated), topology-aware bin-pack |
+| Placement | best-fit (bin-pack), first-fit, spread (least-allocated), topology-aware bin-pack, fragmentation gradient descent (FGD) |
 | Queue order | FIFO, shortest job first (by runtime estimate), fair share (team with the lowest share of its quota first) |
 | When head is blocked | Strict (nothing passes the blocked head), EASY backfill (later jobs may start if they don't delay the head's reservation), Skip blocked (any job that fits starts) |
 | Gang scheduling | on: a job's pods are placed all at once or not at all. off: pods are placed one at a time, round-robin, and hold GPUs while they wait for their siblings |
@@ -117,7 +117,7 @@ python main.py --list-presets
 python main.py --cli [--preset NAME] [--jobs FILE.json]
                      [--nodes N] [--gpus-per-node N] [--nodes-per-rack N]
                      [--topology nvswitch|quads|pairs|pcie]
-                     [--placement binpack|firstfit|spread|topology]
+                     [--placement binpack|firstfit|spread|topology|fgd]
                      [--order fifo|sjf|fair] [--blocking strict|backfill|skip]
                      [--gang on|off] [--quotas team=N,...|none]
                      [--borrowing on|off] [--preemption on|off] [--events]

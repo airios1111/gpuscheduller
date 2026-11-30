@@ -1,6 +1,6 @@
 """Expert problem set: Appendix G (problems) and H (solutions) of the study book, and a stand-alone exam.
 
-    python tools/studybook_expert.py      # writes docs/expert-exam.html/.pdf (problems only)
+    python tools/studybook_expert.py      # writes docs/expert-exam.html/.pdf (problems, then solutions)
 
 Every number in the solutions is computed below; the EASY-backfill and MIG answers are also
 checked against the project's own simulator and MIG packer (tests/test_studybook.py).
@@ -19,6 +19,7 @@ from gpusched.live.backend import power_perf  # noqa: E402
 from gpusched.mig import pack  # noqa: E402
 from gpusched.model import ClusterConfig, Job  # noqa: E402
 from gpusched.simulator import SchedulerConfig, simulate  # noqa: E402
+import studybook_expert_explain  # noqa: E402
 
 
 def _f(x, d=1):
@@ -530,23 +531,31 @@ and MIG packer.</p>
                    for n, p in enumerate(probs, 1))
     out = head + body + "</section>"
     if with_solutions:
-        sols = "".join(f"<h3>H.{n}. {p['t']}</h3>{s}" for n, (p, s) in enumerate(zip(probs, solutions()), 1))
+        explained = studybook_expert_explain.explanations(sys.modules[__name__])
+        sols = "".join(f"<h3>H.{n}. {p['t']}</h3>{s}{studybook_expert_explain.to_html(x)}"
+                       for n, (p, s, x) in enumerate(zip(probs, solutions(), explained), 1))
         out += (f'<section class="brk" id="appH"><div class="chnum">Appendix H</div><h2 class="ch">Solutions to the expert problems</h2>'
-                f"{sols}</section>")
+                f"<p>Each solution is followed by an explanation: the idea in plain words, how to work it out step by step, "
+                f"the trap, and a quick check of the answer.</p>{sols}</section>")
     return out
+
+
+def exam_html() -> str:
+    from build_studybook import CSS
+
+    body = to_html().replace(">Appendix G<", ">GPU Scheduler Lab<").replace(">Appendix H<", ">GPU Scheduler Lab<").replace(
+        "Worked solutions\nare in Appendix H;", "Worked solutions with\nexplanations follow the problems, on their own pages: "
+        "to sit the exam, print only the problems;")
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Expert problem set, with solutions</title>'
+            f'<style>{CSS}</style></head><body><div class="wrap">{body}</div></body></html>')
 
 
 def main() -> None:
     from build_docs import to_pdf
-    from build_studybook import CSS
 
     path = os.path.join(ROOT, "docs", "expert-exam.html")
-    body = to_html(with_solutions=False).replace("Appendix G", "GPU Scheduler Lab").replace(
-        "Worked solutions\nare in Appendix H", "Worked solutions are in Appendix H of the study book").replace(
-        "Worked solutions are in Appendix H;", "Worked solutions are in Appendix H of the study book;")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Expert problem set</title>'
-                f'<style>{CSS}</style></head><body><div class="wrap">{body}</div></body></html>')
+        f.write(exam_html())
     print(f"wrote {path} and {to_pdf(path)}")
 
 

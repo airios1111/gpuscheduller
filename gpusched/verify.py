@@ -133,7 +133,7 @@ def check_placement(report: Report, cluster: Cluster, jid: str, gpus_per_pod: in
 
     first-fit / best-fit / spread: each pod goes to the lowest-index node with room / the node
     left with the fewest free GPUs / the node with the most free GPUs (ties: lowest index), on the
-    lowest-numbered free GPUs. Topology-aware: a pod stays inside one NVLink domain whenever its
+    lowest-numbered free GPUs. FGD: the node where fragmentation grows least. Topology-aware: a pod stays inside one NVLink domain whenever its
     node has a domain with room, and a multi-pod job stays inside one rack whenever a rack can hold it.
     """
     specs = cluster.specs
@@ -162,6 +162,14 @@ def check_placement(report: Report, cluster: Cluster, jid: str, gpus_per_pod: in
             expect = min(cands, key=lambda m: (len(free[m]) - k, m))
         elif policy == "spread":
             expect = min(cands, key=lambda m: (-len(free[m]), m))
+        elif policy == "fgd":
+            mix = cluster.demand or ((1, "", 0.25), (2, "", 0.25), (4, "", 0.25), (8, "", 0.25))
+
+            def wasted(m, f):  # expected unusable free GPUs of node m, GPU by GPU
+                return sum(p for _ in range(f) for size, pl, p in mix if size > f or (pl and pl != specs[m].pool))
+            grow = {m: wasted(m, len(free[m]) - k) - wasted(m, len(free[m])) for m in cands}
+            least = [m for m in cands if grow[m] <= min(grow.values()) + 1e-8]
+            expect = min(least, key=lambda m: (len(free[m]), m))
         if expect is not None:
             report.check(n == expect, "policy", lambda: f"{jid}: {policy} must use n{expect}, used n{n} (free {[len(f) for f in free]})")
             want = tuple(sorted(free[n])[:k])
@@ -617,7 +625,7 @@ SIM_WORKLOADS = [
 def sim_configs(workload: SimWorkload, full: bool = False) -> list[SchedulerConfig]:
     """Scheduler settings to run a workload under. full=True: every combination."""
     out = []
-    placements = ("binpack", "firstfit", "spread", "topology")
+    placements = ("binpack", "firstfit", "spread", "topology", "fgd")
     orders = ("fifo", "sjf", "fair")
     blockings = ("strict", "backfill", "skip")
     quota_modes = [(None, True, False)] if not workload.quotas else \

@@ -1182,7 +1182,7 @@ def _seed_candidates(spec: PlanSpec, prioritised: bool) -> list:
 def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = True,
              exact_limit: int = EXACT_LIMIT, time_limit: Optional[float] = None,
              extra_seeds: Optional[list] = None, default_seeds: bool = True, workers: int = 1,
-             engine: str = "python", chains: Optional[int] = None) -> Plan:
+             engine: str = "python", chains: Optional[int] = None, algorithm: str = "default") -> Plan:
     """Search allocations for `spec` and return the best plan found (deterministic for a seed).
 
     Seeds (shape rule x priority order x scheduler setting) give a starting set; an iterated local
@@ -1199,13 +1199,22 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
 
     `engine` runs the simulations: `python`, `native` (compiled, the same plan sooner), `cuda` or `auto`
     (gpusched.native). With `chains` > 0 (default for cuda) the local search becomes that many
-    searches in lock-step, each taking `budget` steps, simulated as one batch per step."""
+    searches in lock-step, each taking `budget` steps, simulated as one batch per step.
+
+    `algorithm` replaces the local search by a published one: see gpusched.research."""
+    if algorithm != "default":
+        from . import research
+
+        if algorithm not in research.ALGORITHMS:
+            raise ValueError(f"unknown algorithm {algorithm!r}: choose from {', '.join(research.ALGORITHMS)}")
+        if algorithm == "atc":
+            extra_seeds = list(extra_seeds or []) + research.atc_seeds(spec)
     eng = None
     if engine != "python":
         from . import native
 
         eng = native.open_engine(spec, engine)
-    if workers > 1 and eng is None:  # compiled engines already use every core
+    if workers > 1 and eng is None and algorithm in ("default", "atc"):  # compiled engines already use every core
         from .parallel import optimize_parallel
 
         return optimize_parallel(spec, workers, budget=budget, seed=seed, verify=verify, exact_limit=exact_limit,
@@ -1264,7 +1273,13 @@ def optimize(spec: PlanSpec, budget: int = 300, seed: int = 0, verify: bool = Tr
         best_name = "exhaustive search (optimal)"
         budget = 0
     evaluated = 0
-    if chains > 0 and budget > 0:
+    if algorithm not in ("default", "atc") and budget > 0:
+        c, o, _ = research.search(algorithm, spec, ev, (best_c, best_o), budget, seed, out_of_time)
+        if o.score < best_o.score - 1e-9:
+            best_c, best_o = c, o
+            trace.append((len(cache), o.score))
+        budget = 0
+    elif chains > 0 and budget > 0:
         c, o, evaluated = native.search_chains(spec, eng, seeds, (best_c, best_o), chains, budget, seed, out_of_time)
         if o.score < best_o.score - 1e-9:
             best_c, best_o = c, o
@@ -1473,6 +1488,10 @@ def add_arguments(p: argparse.ArgumentParser, positional: bool = True) -> None:
                    help="independent searches in parallel processes (default 1); 0 = one per CPU")
     p.add_argument("--engine", choices=("python", "native", "cuda", "auto"), default="python",
                    help="what simulates candidate plans: native and cuda are compiled (python -m gpusched.native build)")
+    p.add_argument("--algorithm", choices=("default", "lahc", "dlas", "ig", "atc", "portfolio"), default="default",
+                   help="the local search: the planner's own, or a published one (docs/research-algorithms.md)")
+    p.add_argument("--bounds", action="store_true",
+                   help="also print lower bounds: how much better any plan could be")
     p.add_argument("--chains", type=int, metavar="K",
                    help="run K local searches in lock-step, one batch per step (default: 256 with cuda, else off)")
     p.add_argument("--split", choices=("pool",),
@@ -1529,8 +1548,14 @@ def run(spec_path: str, args) -> int:
         else:
             plan = optimize(spec, args.budget, args.seed, exact_limit=args.exact_limit, time_limit=args.time_limit,
                             workers=args.workers if args.workers != 0 else (os.cpu_count() or 1),
-                            engine=engine, chains=getattr(args, "chains", None))
+                            engine=engine, chains=getattr(args, "chains", None),
+                            algorithm=getattr(args, "algorithm", "default"))
     print(render(plan))
+    if getattr(args, "bounds", False):
+        from . import research
+
+        print()
+        print(research.render_bounds(plan))
     if getattr(args, "risk", None):
         from . import risk
 

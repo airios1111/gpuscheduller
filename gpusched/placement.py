@@ -15,9 +15,29 @@ PLACEMENTS = {
     "first-fit": "firstfit",
     "spread (least-allocated)": "spread",
     "topology-aware bin-pack": "topology",
+    "fragmentation gradient descent (FGD)": "fgd",
 }
 
 Placement = list[tuple[int, tuple]]
+
+
+# What FGD assumes will be asked for when the cluster does not say (Cluster.demand).
+DEFAULT_DEMAND = ((1, "", 0.25), (2, "", 0.25), (4, "", 0.25), (8, "", 0.25))
+
+
+def demand_of(jobs: Iterable[Job]) -> tuple:
+    """The target workload of FGD: (GPUs per pod, pool, popularity) over the pods of `jobs`."""
+    count: dict = {}
+    for j in jobs:
+        count[(j.gpus_per_pod, j.pool)] = count.get((j.gpus_per_pod, j.pool), 0) + j.pods
+    total = sum(count.values())
+    return tuple((k, pool, c / total) for (k, pool), c in sorted(count.items()))
+
+
+def fragmentation(spec: NodeSpec, free: int, demand: tuple) -> float:
+    """F_n(M) of Weng et al., USENIX ATC'23, eqs. 1-3, for whole GPUs: the free GPUs of a node that a pod
+    drawn from the workload is expected to be unable to use (all of them if it does not fit, else none)."""
+    return free * sum(p for k, pool, p in demand if k > free or (pool and pool != spec.pool))
 
 
 def _choose_gpus(spec: NodeSpec, free: set, k: int, topo_aware: bool) -> tuple:
@@ -61,6 +81,7 @@ def _pick_node(
     policy: str,
     candidates: Iterable[int],
     used_nodes: list[int],
+    demand: tuple = (),
 ) -> Optional[int]:
     options = [n for n in candidates if len(free[n]) >= k]
     if not options:
@@ -84,6 +105,15 @@ def _pick_node(
             )
 
         return min(options, key=score)
+    if policy == "fgd":  # Algorithm 1 of Weng et al.: the node whose fragmentation grows least
+        demand = demand or DEFAULT_DEMAND
+
+        def growth(n: int):
+            f = len(free[n])
+            g = fragmentation(specs[n], f - k, demand) - fragmentation(specs[n], f, demand)
+            return round(g, 9), f - k, n  # ties: best fit, then the lowest node
+
+        return min(options, key=growth)
     raise ValueError(f"unknown placement policy {policy!r}")
 
 
@@ -93,7 +123,7 @@ def _place_pods(
     placement: Placement = []
     used_nodes: list[int] = []
     for _ in range(pods):
-        n = _pick_node(cluster.specs, free, k, policy, candidates, used_nodes)
+        n = _pick_node(cluster.specs, free, k, policy, candidates, used_nodes, cluster.demand)
         if n is None:
             return None
         gpus = _choose_gpus(cluster.specs[n], free[n], k, policy == "topology")
