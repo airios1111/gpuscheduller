@@ -884,8 +884,11 @@ def evaluate(spec: PlanSpec, cand: Candidate, result=None) -> Outcome:
     # Deadlines act as near-hard constraints under every objective: an hour of weighted lateness
     # outweighs any realistic gain in makespan, completion time or GPU-hours.
     # Tie-breaks: shorter plans, then services that hold fewer GPUs for the whole plan.
+    # Then, at equal GPUs, more replicas over wider tensor parallelism (a replica can fail alone).
     service_gpus = sum(w.shapes[cand.shapes[i]].total_gpus for i, w in enumerate(spec.workloads) if w.service)
-    score = 1e9 * unfinished + 1e4 * tardiness + primary + 1e-3 * (makespan + mean_jct) + 1e-4 * service_gpus
+    service_tp = sum(w.shapes[cand.shapes[i]].gpus for i, w in enumerate(spec.workloads) if w.service)
+    score = (1e9 * unfinished + 1e4 * tardiness + primary + 1e-3 * (makespan + mean_jct) + 1e-4 * service_gpus
+             + 1e-6 * service_tp)
     return Outcome(score, makespan, mean_jct, tardiness, misses, unfinished, gpu_hours, per, result, cost)
 
 

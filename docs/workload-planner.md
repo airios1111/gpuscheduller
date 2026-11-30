@@ -152,11 +152,11 @@ whenever they were submitted (simulator order `rank`), as Slurm and Kueue rank b
 ```
  #  WORKLOAD           KIND      SHAPE                   START     END DEADLINE  STATUS
  S  chat-api           inference 2 x (1 GPU) tp1           0.0       -        -  serving
- 3  llama-70b-sft      training  3 x 8 GPUs                3.0     8.4     30.0  met (21.6 h slack)
+ 2  llama-70b-sft      training  3 x 8 GPUs                2.1     7.5     30.0  met (22.5 h slack)
  ...
 Compared with a naive allocation (minimum GPUs, submission order, first-fit, strict FIFO):
-  makespan (h)                    46.8      24.5     -48%
-  mean completion (h)             18.3       7.2     -61%
+  makespan (h)                    46.8      23.5     -50%
+  mean completion (h)             18.3       6.9     -62%
   deadline misses                    1         0    -100%
 ```
 
